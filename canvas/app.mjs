@@ -30,6 +30,7 @@ import {
   newView, pageRoots, isOpen, toggleNode, openPath, visibleNodes, hasChildren, pathTo,
   expandAll, collapseAll, rungAt, selectedPage,
 } from "./tree.mjs";
+import { CAMERA_ANIMATE_MS, easedCamera, fitCamera } from "./camera.mjs";
 import {
   groupedFields, controlFor, valuesFor, hintFor, rangeFor, scrubFor, isNumericValue,
 } from "./groups.mjs";
@@ -203,7 +204,66 @@ function applyCamera() {
   ui.zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
 }
 
+/**
+ * An animated camera move, and the way to stop one.
+ *
+ * A fit is a move the eye should follow, so it glides: each frame eases the
+ * camera from where it was to where the fit wants it, and every pointer gesture
+ * — pan, wheel, zoom, another fit — cancels the in-flight move and leaves the
+ * camera wherever the interruption caught it. A camera the gesture has to fight
+ * is a camera the user works against.
+ *
+ * A system set to reduce motion gets the destination at once: the glide is a
+ * preference, and the destination is not negotiable.
+ */
+let cameraAnim = null;
+
+function stopCameraAnim() {
+  if (cameraAnim === null) return;
+  cancelAnimationFrame(cameraAnim.raf);
+  cameraAnim = null;
+}
+
+function animateCamera(to) {
+  const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+  if (reduce) {
+    state.camera = to;
+    applyCamera();
+    drawOverlay();
+    return;
+  }
+  stopCameraAnim();
+  const from = { ...state.camera };
+  const start = performance.now();
+  const step = (now) => {
+    const t = Math.min(1, (now - start) / CAMERA_ANIMATE_MS);
+    state.camera = easedCamera(from, to, t);
+    applyCamera();
+    drawOverlay();
+    if (t < 1) cameraAnim.raf = requestAnimationFrame(step);
+    else cameraAnim = null;
+  };
+  cameraAnim = { raf: requestAnimationFrame(step) };
+}
+
+/**
+ * Where the camera ends up: either straight to the target, or gliding there.
+ * Every caller — an instant refit after a panel moved, an animated fit after a
+ * gesture — passes through this one place, so an animated move can never
+ * survive a change of mind underneath it.
+ */
+function moveCameraTo(target, animate) {
+  stopCameraAnim();
+  if (animate) animateCamera(target);
+  else {
+    state.camera = target;
+    applyCamera();
+    drawOverlay();
+  }
+}
+
 function zoomAt(clientX, clientY, factor) {
+  stopCameraAnim();
   const rect = ui.viewport.getBoundingClientRect();
   const px = clientX - rect.left;
   const py = clientY - rect.top;
@@ -229,7 +289,7 @@ function crossesOne(from, to) {
   return (from < 1 && to > 1) || (from > 1 && to < 1);
 }
 
-function fitAll() {
+function fitAll(animate = false) {
   const pages = state.model?.pages ?? [];
   if (pages.length === 0) return;
   const rect = ui.viewport.getBoundingClientRect();
@@ -247,18 +307,6 @@ function fitAll() {
     maxX = Math.max(maxX, position.x + width);
     maxY = Math.max(maxY, position.y + height);
   }
-  // The top of the viewport is chrome now: the bar floats over it and a page
-  // label sits above the page it names. Fitting the drawing into the whole
-  // viewport put the labels under the pills, so the usable area starts below
-  // them — 48px of bar plus one 8px gap.
-  const pad = 60;
-  const topPad = pad + 56;
-  const usableW = rect.width - pad * 2;
-  const usableH = rect.height - topPad - pad;
-  const zoom = Math.min(
-    1.5,
-    Math.max(0.1, Math.min(usableW / (maxX - minX || 1), usableH / (maxY - minY || 1))),
-  );
   /*
    * The middle of every page, put in the middle of the viewport.
    *
@@ -269,22 +317,20 @@ function fitAll() {
    * which reads as a canvas that failed to fit rather than one that fitted the
    * wrong way.
    */
-  state.camera = {
-    zoom,
-    x: rect.width / 2 - ((minX + maxX) / 2) * zoom,
-    y: topPad + usableH / 2 - ((minY + maxY) / 2) * zoom,
-  };
-  applyCamera();
-  drawOverlay();
+  moveCameraTo(fitCamera(
+    { x: minX, y: minY, width: maxX - minX, height: maxY - minY },
+    rect,
+  ), animate);
 }
 
 /**
  * Fit one page to the viewport: the same math `fitAll` applies to every page,
- * applied to the page a host pill names.
+ * applied to the page a label, a tree row, a shortcut or a host pill names.
  * @param {string} pageId the page to fit.
+ * @param {boolean} animate whether the camera glides there.
  * @returns {boolean} whether the page exists and the camera moved.
  */
-function fitPage(pageId) {
+function fitPage(pageId, animate = false) {
   const page = (state.model?.pages ?? []).find((candidate) => candidate.id === pageId);
   if (!page) return false;
   const box = state.boxes.get(pageId);
@@ -292,24 +338,23 @@ function fitPage(pageId) {
   const width = box?.width ?? (parseFloat(page.width) || 390);
   const height = box?.height ?? (parseFloat(page.height) || 844);
   const rect = ui.viewport.getBoundingClientRect();
-  // The same chrome allowance `fitAll` uses: the bar floats over the top and
-  // a page label sits above the page, so the usable area starts below them.
-  const pad = 60;
-  const topPad = pad + 56;
-  const usableW = rect.width - pad * 2;
-  const usableH = rect.height - topPad - pad;
-  const zoom = Math.min(
-    1.5,
-    Math.max(0.1, Math.min(usableW / (width || 1), usableH / (height || 1))),
-  );
-  state.camera = {
-    zoom,
-    x: rect.width / 2 - (position.x + width / 2) * zoom,
-    y: topPad + usableH / 2 - (position.y + height / 2) * zoom,
-  };
-  applyCamera();
-  drawOverlay();
+  moveCameraTo(fitCamera(
+    { x: position.x, y: position.y, width, height },
+    rect,
+  ), animate);
   return true;
+}
+
+/**
+ * The page the current selection names: the page itself, or the page a selected
+ * element was picked in. Nothing selected names nothing.
+ * @returns {string | null} a page id, or null when there is no page to name.
+ */
+function pageOfSelection() {
+  if (!state.selection) return null;
+  const page = selectedPage(state.model?.pages, state.selection, state.selectionPage);
+  if (page) return page.id;
+  return state.selectionPage ?? pathNodesOf(state.selection)[0]?.id ?? null;
 }
 
 // -- panels ------------------------------------------------------------------
@@ -1614,6 +1659,13 @@ ui.layerTree.addEventListener("click", (event) => {
   }
   item.focus({ preventScroll: true });
   select(id, { reveal: true, pageId: pageIdOfTreeRow(item) });
+  // The second press inside the double-click window fits the page. The panel
+  // re-renders on every selection — `renderChrome` rebuilds the rows — so the
+  // browser's own `dblclick` lands wherever the row before it and the row after
+  // it happen to meet, and two presses measured in place is the gesture that
+  // survives the rebuild. Only a page row fits: its outermost row is itself, so
+  // a row naming the page it sits in is an element and stays inert.
+  if (isRepeatPress(event, id) && id === pageIdOfTreeRow(item)) fitPage(id, true);
 });
 
 /**
@@ -2154,6 +2206,7 @@ function reveal(id) {
   const box = element.getBoundingClientRect();
   const inside = box.left >= rect.left && box.right <= rect.right && box.top >= rect.top && box.bottom <= rect.bottom;
   if (inside) return;
+  stopCameraAnim();
   const zoom = state.camera.zoom;
   state.camera.x += rect.left + rect.width / 2 - (box.left + box.width / 2);
   state.camera.y += rect.top + rect.height / 2 - (box.top + box.height / 2);
@@ -2276,6 +2329,9 @@ function claimKeyboardFocus() {
 
 ui.viewport.addEventListener("pointerdown", (event) => {
   claimKeyboardFocus();
+  // Any press that starts a gesture — pan, drag, a second press of a
+  // double-click — is the pointer taking over from the glide.
+  stopCameraAnim();
   const target = event.target;
   // The panel toggles sit on the canvas but they are not the canvas. Without
   // this the click falls through to "nothing was hit", which clears the
@@ -2308,7 +2364,13 @@ ui.viewport.addEventListener("pointerdown", (event) => {
       // writes the page that is selected, would be reachable only from the layer tree.
       // The drag is unchanged: a press that moves still moves the page, and one that does
       // not move still writes nothing.
-      if (label) select(pageBox.dataset.pageId, { pageId: pageBox.dataset.pageId });
+      if (label) {
+        select(pageBox.dataset.pageId, { pageId: pageBox.dataset.pageId });
+        // The second press inside the double-click window fits the page. The
+        // label already owns select and move, and a page has no deeper rung to
+        // step into, so the double-press is free to mean "look at this page".
+        if (isRepeatPress(event, pageBox.dataset.pageId)) fitPage(pageBox.dataset.pageId, true);
+      }
       drag = pageDrag(pageBox, pageBox.dataset.pageId, event);
       setDragging(true);
       capturePointer(ui.viewport, event.pointerId);
@@ -2558,6 +2620,7 @@ ui.viewport.addEventListener("pointerup", (event) => {
 
 ui.viewport.addEventListener("wheel", (event) => {
   event.preventDefault();
+  stopCameraAnim();
   if (event.ctrlKey || event.metaKey) {
     zoomAt(event.clientX, event.clientY, event.deltaY < 0 ? 1.08 : 1 / 1.08);
     return;
@@ -2602,6 +2665,21 @@ window.addEventListener("keydown", (event) => {
     if (!state.selection) return;
     event.preventDefault();
     commit([{ op: "remove", target: state.selection }]);
+    return;
+  }
+  if (event.shiftKey && (event.code === "Digit1" || event.code === "Numpad1")) {
+    // The *physical* key is what is checked, not `event.key`: with shift held the
+    // same key reports `!` or whatever the layout puts on it, and a shortcut that
+    // stops working when you press the modifier it is documented with is a
+    // shortcut nobody can use.
+    event.preventDefault();
+    fitAll(true);
+    return;
+  }
+  if (event.shiftKey && (event.code === "Digit2" || event.code === "Numpad2")) {
+    event.preventDefault();
+    const pageId = pageOfSelection();
+    if (pageId) fitPage(pageId, true);
     return;
   }
   if (event.key === "Escape") {
@@ -2778,7 +2856,7 @@ function focusFromHost(id, fit) {
   const page = (state.model?.pages ?? []).find((candidate) => candidate.id === id);
   if (page !== undefined) {
     select(id, { pageId: id, expand: true });
-    if (fit) fitPage(id);
+    if (fit) fitPage(id, true);
     return;
   }
   if (!findNode(id)) {
@@ -2787,7 +2865,7 @@ function focusFromHost(id, fit) {
   }
   const pageId = state.selectionPage ?? pathNodesOf(id)[0]?.id;
   select(id, { pageId, reveal: true, expand: true });
-  if (fit && pageId) fitPage(pageId);
+  if (fit && pageId) fitPage(pageId, true);
 }
 
 window.addEventListener("message", (event) => {
@@ -2807,7 +2885,7 @@ document.getElementById("zoom-out").addEventListener("click", () => {
   const rect = ui.viewport.getBoundingClientRect();
   zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, 1 / 1.15);
 });
-document.getElementById("fit").addEventListener("click", fitAll);
+document.getElementById("fit").addEventListener("click", () => fitAll(true));
 document.getElementById("undo").addEventListener("click", undo);
 document.getElementById("redo").addEventListener("click", redo);
 document.getElementById("toggle-problems").addEventListener("click", () => {

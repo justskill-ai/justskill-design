@@ -312,6 +312,12 @@ person selects a card without landing on the word in it, and a drag that follows
 moves the card. A double-click steps into the dashed box under the pointer, one
 rung deeper. Escape walks back up a rung.
 
+The camera glides to a fit: a double-press on a page's label fits that page, a
+double-click on a page row in the layer tree fits it too, and `Shift+1` fits all
+pages while `Shift+2` fits the selected page (an element stands for the page it
+was picked in). Any pan, wheel or zoom cancels the glide in flight and keeps the
+camera where the interruption caught it.
+
 Picking one element and pressing `⌘C` copies a pointer to it, not the design:
 `Use justSkill tools. Current file <uri>. Page id: <page>. Selected node ids:
 <id>`, confirmed by a toast. (`Page id:` appears only when the selection is not

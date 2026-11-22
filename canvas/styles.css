@@ -454,6 +454,9 @@ button.active { border-color: var(--chrome-accent); color: var(--chrome-accent);
   cursor: default;
   white-space: nowrap;
   overflow: hidden;
+  /* A row is a control, and a double-press on it fits the page it names —
+     the browser's word-selection gesture has nothing to do here. */
+  user-select: none;
 }
 
 .tree-row { border-radius: 6px; margin: 1px 6px; padding-left: 4px; }
@@ -638,6 +641,24 @@ button.active { border-color: var(--chrome-accent); color: var(--chrome-accent);
 }
 
 .page-box.selected .page-label { color: #ffffff; background: #2a2823; }
+
+/*
+ * The pill's apron: the gap between the pill and its page is drawn air, but to
+ * the eye the pill and its page are one unit, and a pointer resting in the gap
+ * reads as "on the pill". Without this strip the cursor flips to the arrow one
+ * pixel below the pill, and a click in the gap takes the empty-canvas path —
+ * clearing the very selection the pill just made. The strip is invisible: it
+ * fills the gap the transform already leaves, it scales with the pill, and it
+ * stays the same few screen pixels at every zoom.
+ */
+.page-label::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 100%;
+  width: 100%;
+  height: var(--label-gap);
+}
 
 .page-box.dragging { opacity: 0.85; }
 

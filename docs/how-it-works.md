@@ -111,6 +111,14 @@ and that name is chrome rather than part of the drawing: it keeps its own size
 and its own few pixels of air at every zoom, so it reads the same at 10% as at
 100%.
 
+The camera glides when it fits. A double-press on a page's pill fits that page
+alone, a double-click on a page row in the layer tree fits it too, `Shift+1`
+fits all pages, and `Shift+2` fits the page the selection names — an element
+stands for the page it was picked in, and nothing selected stands for nothing.
+The glide runs about 200ms, fast first and settling last, and any pan, wheel or
+zoom cancels it where the interruption caught it; a system set to reduce motion
+arrives without the glide.
+
 Either side folds away with the button on the canvas edge or `⌘\` (the tree) and
 `⇧⌘\` (the inspector), and either edge drags to resize. None of that is document
 state: the panels remember themselves in the browser and never write a byte to
