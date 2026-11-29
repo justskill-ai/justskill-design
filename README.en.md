@@ -180,6 +180,7 @@ This repository is also a DSH (DeepSeek Harness) plugin. Installing it:
 - the agent opens or focuses that tab by calling the `justskill_canvas` tool; in DSH it
   does not run `serve` or open a browser
 - with no file selected, the Canvas tab lists the **current workspace** design files; picking one opens it in that tab
+- on a phone the workbench and the canvas both lay themselves out for it: the workbench is a single column of files, and the canvas is one column with its panels as sheets that a finger opens, pans and pinches
 
 Install from npm:
 

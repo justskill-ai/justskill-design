@@ -26,6 +26,18 @@ export const FIT_MAX_ZOOM = 1.5;
 export const FIT_PAD = 60;
 export const FIT_TOP_PAD = FIT_PAD + 56;
 
+/**
+ * The margin a fit leaves on a phone.
+ *
+ * 60px of air per side is a desktop's idea of breathing room: on a 390px screen
+ * it hands a third of the width to nothing, and a 390×844 page lands at 69%. The
+ * drawing is the reason the canvas is open, so the narrow layout keeps 20px a
+ * side and measures the top from the bar it actually has — the touch bar is
+ * taller than the mouse one, and a written-down constant would be wrong on one
+ * of them.
+ */
+export const NARROW_FIT_PAD = 20;
+
 /** How long an animated camera move takes. */
 export const CAMERA_ANIMATE_MS = 200;
 

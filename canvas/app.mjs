@@ -30,7 +30,12 @@ import {
   newView, pageRoots, isOpen, toggleNode, openPath, visibleNodes, hasChildren, pathTo,
   expandAll, collapseAll, rungAt, selectedPage,
 } from "./tree.mjs";
-import { CAMERA_ANIMATE_MS, easedCamera, fitCamera } from "./camera.mjs";
+import { CAMERA_ANIMATE_MS, NARROW_FIT_PAD, easedCamera, fitCamera } from "./camera.mjs";
+import {
+  FOLDED_TAB, FOLDED_TAB_TOUCH, PANEL_DEFAULT, PANEL_MIN,
+  clampPanel, clampPanelWidths, defaultOpen, layoutFor, toggleOpen, trackWidths,
+} from "./layout.mjs";
+import { pinchCamera, pinchRatio, pressIntent, snapToOne } from "./gestures.mjs";
 import {
   groupedFields, controlFor, valuesFor, hintFor, rangeFor, scrubFor, isNumericValue,
 } from "./groups.mjs";
@@ -169,6 +174,20 @@ const ui = {
   packageVersion: document.getElementById("package-version"),
   updateBadge: document.getElementById("update-badge"),
   updateBadgeVersion: document.getElementById("update-badge-version"),
+  scrim: document.getElementById("scrim"),
+  more: document.getElementById("more"),
+  moreOpen: document.getElementById("more-open"),
+  moreClose: document.getElementById("more-close"),
+  moreFile: document.getElementById("more-file"),
+  moreRevision: document.getElementById("more-revision"),
+  moreZoom: document.getElementById("more-zoom"),
+  moreReadonly: document.getElementById("more-readonly"),
+  moreVersion: document.getElementById("more-version"),
+  moreUpdate: document.getElementById("more-update"),
+  moreUndo: document.getElementById("more-undo"),
+  moreRedo: document.getElementById("more-redo"),
+  moreExportPage: document.getElementById("more-export-page"),
+  moreExportAll: document.getElementById("more-export-all"),
 };
 
 let toastTimer = null;
@@ -202,6 +221,9 @@ function applyCamera() {
   ui.viewport.style.backgroundPosition = `${offsetX}px ${offsetY}px`;
   ui.viewport.dataset.zoom = zoom < 0.3 ? "far" : "";
   ui.zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+  // The same number twice: the bar shows it between the panel tabs, the more
+  // sheet carries it with the zoom buttons the bar gives up on a phone.
+  ui.moreZoom.textContent = ui.zoomLabel.textContent;
 }
 
 /**
@@ -289,6 +311,23 @@ function crossesOne(from, to) {
   return (from < 1 && to > 1) || (from > 1 && to < 1);
 }
 
+/**
+ * The margin a fit leaves, for the layout it is fitting in.
+ *
+ * The wide layout keeps `camera.mjs`'s 60px, sized for a desktop's chrome. A
+ * phone has neither the width nor the height to give a third of the screen to
+ * air, so it keeps 20px a side — and measures the top from the bar it actually
+ * has, because the touch bar is taller than the mouse one and a written-down
+ * constant would be wrong on one of them.
+ *
+ * @returns {{pad?: number, topPad?: number}} the options `fitCamera` takes.
+ */
+function fitPadding() {
+  if (layout !== "narrow") return {};
+  const barBottom = ui.bar.getBoundingClientRect().bottom;
+  return { pad: NARROW_FIT_PAD, topPad: Math.round(barBottom) + NARROW_FIT_PAD };
+}
+
 function fitAll(animate = false) {
   const pages = state.model?.pages ?? [];
   if (pages.length === 0) return;
@@ -320,6 +359,7 @@ function fitAll(animate = false) {
   moveCameraTo(fitCamera(
     { x: minX, y: minY, width: maxX - minX, height: maxY - minY },
     rect,
+    fitPadding(),
   ), animate);
 }
 
@@ -341,6 +381,7 @@ function fitPage(pageId, animate = false) {
   moveCameraTo(fitCamera(
     { x: position.x, y: position.y, width, height },
     rect,
+    fitPadding(),
   ), animate);
   return true;
 }
@@ -357,7 +398,42 @@ function pageOfSelection() {
   return state.selectionPage ?? pathNodesOf(state.selection)[0]?.id ?? null;
 }
 
-// -- panels ------------------------------------------------------------------
+// -- layout and panels -------------------------------------------------------
+
+/**
+ * Which layout the canvas is in, and whether the pointer is a finger.
+ *
+ * Two attributes on `<body>` carry both answers and the stylesheet reads them:
+ * `data-layout` picks between three columns and one column with sheets,
+ * `data-touch` says a fingertip is doing the pointing, so every target has to be
+ * 44px. The decision lives in JS rather than in a media query because the room a
+ * canvas has is not always the window's — inside the DSH right-sidebar iframe it
+ * is the iframe's — and because the panel geometry below needs the same answer.
+ */
+const TOUCH_QUERY = window.matchMedia("(any-pointer: coarse)");
+
+let layout = layoutFor(window.innerWidth);
+
+/** Whether a fingertip is doing the pointing. */
+function isTouch() {
+  return TOUCH_QUERY.matches;
+}
+
+/**
+ * Publish the mode the stylesheet and the panel geometry both read.
+ *
+ * @returns {boolean} whether the layout changed, so the caller can re-fit the
+ *   tracks through the geometry path.
+ */
+function syncMode() {
+  const next = layoutFor(window.innerWidth);
+  const changed = next !== layout;
+  layout = next;
+  document.body.dataset.layout = layout;
+  if (isTouch()) document.body.dataset.touch = "1";
+  else delete document.body.dataset.touch;
+  return changed;
+}
 
 /**
  * Panel geometry: which panels are open, and how wide.
@@ -373,9 +449,6 @@ function pageOfSelection() {
  * time: mildly annoying, never broken.
  */
 const PANEL_KEY = "justskill-design.canvas.panels";
-const PANEL_MIN = 160;
-const PANEL_GUTTER = 6; // must match the `--gutter-*` default in styles.css
-const PANEL_DEFAULT = { left: 240, right: 260 };
 
 const panels = {
   left: { open: true, width: PANEL_DEFAULT.left },
@@ -389,8 +462,16 @@ function loadPanels() {
   } catch {
     saved = null; // no storage, or something else owns that key
   }
+  const remembered = saved !== null && typeof saved === "object";
+  if (!remembered) {
+    // Nothing remembered: a wide window has room for both panels, and a phone
+    // has room for the design. A sheet opens on request.
+    const open = defaultOpen(layout);
+    panels.left.open = open.left;
+    panels.right.open = open.right;
+  }
   for (const side of ["left", "right"]) {
-    const entry = saved?.[side];
+    const entry = remembered ? saved[side] : null;
     if (!entry) continue;
     if (typeof entry.open === "boolean") panels[side].open = entry.open;
     if (Number.isFinite(entry.width)) panels[side].width = entry.width;
@@ -408,43 +489,35 @@ function savePanels() {
   }
 }
 
-/** The narrowest centre column that is still a canvas. */
-const CANVAS_MIN = 160;
-
 /**
- * Never narrower than a usable column, and never so wide that the canvas — or
- * the other panel — is squeezed out of the window.
+ * Bring both panel widths inside the window.
  *
- * The ceiling used to be half the window per side, which is a rule that only
- * holds while one panel is open. Two panels at half the window add up to more
- * than the window: the centre track resolves to zero, and `overflow: hidden`
- * then hides the canvas and the two buttons that live on it, with the state
- * written to `localStorage` for the next visit. Measured against the space that
- * is actually left, the two sides cannot starve the middle.
+ * The arithmetic is `clampPanel`/`clampPanelWidths` in `layout.mjs`, where the two
+ * passes and the ceiling have answers that can be checked without a window —
+ * including the case that once broke this: two panels dragged to half the window
+ * each add up to more than the window, the centre track resolves to zero, and
+ * `overflow: hidden` hides the canvas and the two buttons that live on it.
  */
-function clampPanel(side, width) {
-  const other = side === "left" ? "right" : "left";
-  const otherTrack = panels[other].open ? panels[other].width + PANEL_GUTTER : 0;
-  const ceiling = Math.max(PANEL_MIN, window.innerWidth - otherTrack - PANEL_GUTTER - CANVAS_MIN);
-  return Math.round(Math.min(Math.max(width, PANEL_MIN), ceiling));
+function clampWidthsToWindow() {
+  const widths = clampPanelWidths(panels, window.innerWidth);
+  panels.left.width = widths.left;
+  panels.right.width = widths.right;
 }
 
-/**
- * Bring both panels back inside the window.
- *
- * Two passes, because the ceiling of one side is computed from the other: a
- * shrink on the right can be what makes room on the left.
- */
+/** The same, through the geometry path, so the drawing does not slide. */
 function reclampPanels() {
-  withPanelGeometry(() => {
-    for (const side of ["left", "right"]) panels[side].width = clampPanel(side, panels[side].width);
-    for (const side of ["right", "left"]) panels[side].width = clampPanel(side, panels[side].width);
-  });
+  withPanelGeometry(clampWidthsToWindow);
 }
 
 /** The horizontal space the left panel takes from the viewport, in pixels. */
 function leftTrackWidth() {
-  return panels.left.open ? panels.left.width + PANEL_GUTTER : 0;
+  const tracks = trackWidths({ layout, panels, tab: tabSlot() });
+  return tracks.left + tracks.gutterLeft;
+}
+
+/** The width a folded panel's tab keeps in the bar, in this pointer mode. */
+function tabSlot() {
+  return isTouch() ? FOLDED_TAB_TOUCH : FOLDED_TAB;
 }
 
 /**
@@ -470,70 +543,84 @@ function withPanelGeometry(change) {
 }
 
 /**
- * Write the geometry into the four variables the layout reads.
+ * Write the geometry into the six variables the layout reads.
  *
  * `#stage` sizes its tracks from them and `.drawer` anchors its edges to them.
  * A collapsed panel sets its own to 0, gutter included: a hidden panel that
- * leaves a 6px slot behind is a hidden panel you can still see.
+ * leaves a 6px slot behind is a hidden panel you can still see. In the narrow
+ * layout every track is 0 — the canvas is the whole column and the panels are
+ * sheets over it — so a sheet never takes the design's room away.
  */
 function applyPanels() {
   const root = document.documentElement.style;
-  for (const side of ["left", "right"]) {
-    const { open, width } = panels[side];
-    root.setProperty(`--panel-${side}`, open ? `${width}px` : "0px");
-    root.setProperty(`--gutter-${side}`, open ? `${PANEL_GUTTER}px` : "0px");
-  }
-  // The bar leaves a 36px slot for a folded panel's tab (28px + the 8px gap the
-  // pills already use), so the tab and the pills share the top row instead of
-  // stacking. One variable per side; 0 when the panel is open and there is no tab.
-  root.setProperty("--edge-left", panels.left.open ? "0px" : "36px");
-  root.setProperty("--edge-right", panels.right.open ? "0px" : "36px");
+  const tracks = trackWidths({ layout, panels, tab: tabSlot() });
+  root.setProperty("--panel-left", `${tracks.left}px`);
+  root.setProperty("--gutter-left", `${tracks.gutterLeft}px`);
+  root.setProperty("--panel-right", `${tracks.right}px`);
+  root.setProperty("--gutter-right", `${tracks.gutterRight}px`);
+  // The bar leaves a slot for a folded panel's tab, so the tab and the pills
+  // share the top row instead of stacking. One variable per side; 0 when the
+  // panel is open and there is no tab. The narrow layout writes 0 for both: its
+  // tabs are placed by the stylesheet, which insets the bar itself.
+  root.setProperty("--edge-left", `${tracks.edgeLeft}px`);
+  root.setProperty("--edge-right", `${tracks.edgeRight}px`);
+  const narrow = layout === "narrow";
   ui.panelLeft.hidden = !panels.left.open;
   ui.panelRight.hidden = !panels.right.open;
-  ui.dividerLeft.hidden = !panels.left.open;
-  ui.dividerRight.hidden = !panels.right.open;
+  // A sheet's width is the stylesheet's business, so its edge has nothing to drag.
+  ui.dividerLeft.hidden = narrow || !panels.left.open;
+  ui.dividerRight.hidden = narrow || !panels.right.open;
   // A focusable `separator` is a widget, and a widget reports its value. Written
   // here rather than in the HTML so the bounds have one definition: `PANEL_MIN`
-  // and the same ceiling `clampPanel` uses.
-  for (const [side, divider] of [["left", ui.dividerLeft], ["right", ui.dividerRight]]) {
-    divider.setAttribute("aria-valuenow", String(panels[side].width));
-    divider.setAttribute("aria-valuemin", String(PANEL_MIN));
-    divider.setAttribute("aria-valuemax", String(Math.max(PANEL_MIN, Math.round(window.innerWidth / 2))));
+  // and the same ceiling the clamp in `layout.mjs` uses.
+  if (!narrow) {
+    for (const [side, divider] of [["left", ui.dividerLeft], ["right", ui.dividerRight]]) {
+      divider.setAttribute("aria-valuenow", String(panels[side].width));
+      divider.setAttribute("aria-valuemin", String(PANEL_MIN));
+      divider.setAttribute("aria-valuemax", String(Math.max(PANEL_MIN, Math.round(window.innerWidth / 2))));
+    }
   }
-  // One panel, two homes for its control: the header when the panel is open,
-  // the edge tab when it is closed. Exactly one of them is visible, and both
-  // say what the same click will do.
+  // A sheet is over the canvas, so the canvas behind it must not take the tap
+  // that closes it. This stays hidden in the wide layout, where a panel is a
+  // column beside the design and there is nothing to cover.
+  ui.scrim.hidden = !narrow || !(panels.left.open || panels.right.open);
   applyBarFit();
   for (const [side, toggle, edge] of [
     ["left", ui.toggleLeft, ui.edgeLeft],
     ["right", ui.toggleRight, ui.edgeRight],
   ]) {
     const name = side === "left" ? "layers panel" : "inspector";
-    const key = side === "left" ? "⌘\\" : "⇧⌘\\";
+    // A shortcut in a tooltip is noise on a hand that has no keyboard.
+    const keys = isTouch() ? "" : ` (${side === "left" ? "⌘\\" : "⇧⌘\\"})`;
     toggle.setAttribute("aria-pressed", String(panels[side].open));
-    toggle.title = `Hide the ${name} (${key})`;
-    edge.hidden = panels[side].open;
-    edge.title = `Show the ${name} (${key})`;
+    toggle.title = `Hide the ${name}${keys}`;
+    // One panel, two homes for its control: the header when the panel is open,
+    // the edge tab when it is closed. In the narrow layout the tab is also the
+    // only way back into a folded sheet, so it stays put and reports the state.
+    edge.hidden = !narrow && panels[side].open;
+    edge.setAttribute("aria-pressed", String(panels[side].open));
+    edge.title = `${panels[side].open ? "Hide" : "Show"} the ${name}${keys}`;
   }
 }
 
 /**
- * The widest bar that fits the room left between the panels.
+ * The widest bar that fits the room the bar has.
  *
  * `styles.css` defines what each step hides. Measured rather than guessed: the
  * groups are `flex: none`, so their widths are the content widths, and the only
  * unknowns are the labels a step already hid. Five reads on a panel change is a
  * fair price for "it never overflows at any window size".
+ *
+ * The room is the bar's own laid-out width, read once. It used to be recomputed
+ * as "window minus both tracks minus the folded tabs minus the insets", a second
+ * copy of an expression `styles.css` already carries — and the copy was wrong
+ * once, which is how the bar came to overflow in embed mode. The element knows
+ * its own width in both layouts, including the narrow one where the bar is inset
+ * past two tabs.
  */
 const BAR_FIT_STEPS = ["full", "tight", "narrow", "mini", "micro"];
 function applyBarFit() {
-  const rightTrack = panels.right.open ? panels.right.width + PANEL_GUTTER : 0;
-  // A closed panel leaves a 36px tab slot on its side (see `--edge-*` in
-  // applyPanels); the bar is inset by it, so the room for the pills is smaller
-  // than the window minus the panel tracks. Counting only the tracks made a
-  // closed pair look roomier than it is and let the bar overflow in embed mode.
-  const edge = (panels.left.open ? 0 : 36) + (panels.right.open ? 0 : 36);
-  const room = window.innerWidth - leftTrackWidth() - rightTrack - edge - 24; // the bar's two 12px insets
+  const room = ui.bar.getBoundingClientRect().width;
   for (const fit of BAR_FIT_STEPS) {
     ui.bar.dataset.fit = fit;
     const needed = ui.barLeft.getBoundingClientRect().width + ui.barRight.getBoundingClientRect().width + 12;
@@ -544,12 +631,24 @@ function applyBarFit() {
 }
 
 function setPanelWidth(side, width, { remember = true } = {}) {
-  withPanelGeometry(() => { panels[side].width = clampPanel(side, width); });
+  withPanelGeometry(() => {
+    panels[side].width = clampPanel(side, width, { panels, windowWidth: window.innerWidth });
+  });
   if (remember) savePanels();
 }
 
+/**
+ * Open or close one panel, from its header control or its edge tab.
+ *
+ * On a phone opening one sheet closes the other, because there is room for one;
+ * `toggleOpen` in `layout.mjs` owns that rule.
+ */
 function togglePanel(side) {
-  withPanelGeometry(() => { panels[side].open = !panels[side].open; });
+  withPanelGeometry(() => {
+    const flags = toggleOpen(panels, side, layout);
+    panels.left.open = flags.left;
+    panels.right.open = flags.right;
+  });
   savePanels();
 }
 
@@ -617,7 +716,29 @@ function initDivider(side, element) {
   });
 }
 
+/**
+ * Fold both panels and close the more sheet — what a tap on the scrim means.
+ *
+ * The scrim covers the canvas while a sheet is open, so this is the gesture that
+ * does not also change the selection: a tap meant to dismiss a panel must not
+ * reach the design underneath it.
+ */
+function closeOverlays() {
+  let closed = false;
+  withPanelGeometry(() => {
+    for (const side of ["left", "right"]) {
+      if (panels[side].open) {
+        panels[side].open = false;
+        closed = true;
+      }
+    }
+  });
+  if (closed) savePanels();
+  closeMore();
+}
+
 function wirePanels() {
+  syncMode();
   loadPanels();
   applyPanels();
   initDivider("left", ui.dividerLeft);
@@ -631,6 +752,25 @@ function wirePanels() {
   for (const [side, edge] of [["left", ui.edgeLeft], ["right", ui.edgeRight]]) {
     edge.addEventListener("click", () => flip(side));
   }
+  ui.scrim.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    closeOverlays();
+  });
+  // A window that crosses the narrow width swaps the layout; one that stays wide
+  // may still have squeezed a panel. Both go through the geometry path, so the
+  // drawing does not slide sideways with the viewport edge.
+  window.addEventListener("resize", () => {
+    const flipped = syncMode();
+    if (flipped) withPanelGeometry(clampWidthsToWindow);
+    else if (layout === "wide") reclampPanels();
+    else applyPanels();
+  });
+  // Touch and mouse can arrive on the same machine — a tablet with a keyboard,
+  // a laptop with a touchscreen — so the targets follow the pointer, not the page.
+  TOUCH_QUERY.addEventListener("change", () => {
+    syncMode();
+    applyPanels();
+  });
 }
 
 // -- load and mount ----------------------------------------------------------
@@ -983,8 +1123,15 @@ function mountAll() {
 
   const ms = Math.round(performance.now() - started);
   ui.revision.textContent = `${state.revision} · ${ms}ms`;
+  // The same revision and the same read-only warning, in the sheet the bar hands
+  // its identity rows to on a phone. One write, two places that read it.
+  ui.moreRevision.textContent = ui.revision.textContent;
   ui.readonly.hidden = !state.readOnly;
-  if (state.readOnly) ui.readonly.title = state.readOnlyReason;
+  ui.moreReadonly.hidden = !state.readOnly;
+  if (state.readOnly) {
+    ui.readonly.title = state.readOnlyReason;
+    ui.moreReadonly.title = state.readOnlyReason;
+  }
   // Ops need a document to apply to, so a file that does not parse can only be repaired
   // by writing its text back. That is the one thing `/api/save` is for, and this button
   // is the only client that calls it.
@@ -1263,8 +1410,10 @@ function boxOver(element, rect, className, { handles = false, id = null } = {}) 
   // At 10% a phone page is 39px wide and a card inside it is 32×15: four 9px
   // handles on that box cover the thing they are supposed to be grabbing, and a
   // corner drag at that size cannot be aimed anyway. The ring stays; the handles
-  // wait until the box is big enough to have corners.
-  if (width < 32 || height < 24) node.classList.add("small");
+  // wait until the box is big enough to have corners. A finger needs a bigger box
+  // than a cursor before four corners stop overlapping each other.
+  const cornerBox = isTouch() ? { width: 56, height: 48 } : { width: 32, height: 24 };
+  if (width < cornerBox.width || height < cornerBox.height) node.classList.add("small");
   if (!handles) return node;
   for (const [hx, hy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
     const handle = document.createElement("div");
@@ -1306,6 +1455,15 @@ function renderChrome() {
       ? `Write ${page.name} as a standalone HTML file`
       : "Select a page first — its row in the Layers panel, or its label on the canvas";
   document.getElementById("export-all").disabled = state.readOnly;
+
+  // The more sheet repeats four of these controls. One state, written to both
+  // homes, so a phone cannot show an enabled Undo above a disabled one.
+  ui.moreFile.textContent = state.file;
+  ui.moreUndo.disabled = !state.canUndo || state.readOnly;
+  ui.moreRedo.disabled = !state.canRedo || state.readOnly;
+  ui.moreExportPage.disabled = exportButton.disabled;
+  ui.moreExportPage.title = exportButton.title;
+  ui.moreExportAll.disabled = state.readOnly;
 
   renderProblems();
   renderInspector();
@@ -1524,10 +1682,18 @@ function elementInPage(pageId, id) {
 /**
  * What the pointer is offering: the level it is standing on, and the children
  * of that level — one of which a click will select.
+ *
+ * A finger has no hover, so on touch the last thing pressed is what the pointer
+ * is standing on: the selection. Without this the canvas showed one box with
+ * handles after a tap and nothing else, and the dashed boxes that say "a second
+ * tap goes in here" never appeared — the rung model's whole vocabulary was
+ * invisible on the device it was being used on.
  */
 function hoverPicture() {
-  if (!state.hovering) return null;
-  const path = pathNodesOf(state.hovering, state.hoveringPage);
+  const id = state.hovering ?? state.selection;
+  if (!id) return null;
+  const pageId = state.hovering !== null ? state.hoveringPage : state.selectionPage;
+  const path = pathNodesOf(id, pageId);
   if (path.length === 0) return null;
   const rung = rungAt(path.map((node) => node.id), state.levelDepth);
   const level = path[rung.depth];
@@ -1813,13 +1979,15 @@ function renderInspector() {
     ui.selectionName.textContent = "Nothing selected";
     const empty = document.createElement("p");
     empty.className = "empty";
-    empty.textContent = "Click an element on the canvas, or a row in the layer tree.";
+    empty.textContent = pickVerb("Click an element on the canvas, or a row in the layer tree.", "Tap an element on the canvas, or a row in the layer tree.");
     ui.inspector.appendChild(empty);
     // The copy handshake is the way a change gets back to the agent, and an
     // empty inspector is exactly where a user has not heard of it yet.
     const copyHint = document.createElement("p");
     copyHint.className = "empty";
-    copyHint.textContent = "Select an element and press ⌘C (Ctrl+C on Windows/Linux) to copy a pointer to it for the agent.";
+    copyHint.textContent = isTouch()
+      ? "Select an element, then use Copy pointer to hand it to the agent."
+      : "Select an element and press ⌘C (Ctrl+C on Windows/Linux) to copy a pointer to it for the agent.";
     ui.inspector.appendChild(copyHint);
     return;
   }
@@ -1833,11 +2001,19 @@ function renderInspector() {
     return;
   }
 
-  ui.selectionName.textContent = `${getAttr(node, "data-name") || id}`;
-  const copyHint = document.createElement("p");
-  copyHint.className = "empty";
-  copyHint.textContent = "Press ⌘C (Ctrl+C on Windows/Linux) to copy a pointer to this element for the agent.";
-  ui.inspector.appendChild(copyHint);
+  const name = getAttr(node, "data-name") || id;
+  ui.selectionName.textContent = `${name}`;
+  if (isTouch()) {
+    // A finger has no ⌘C and no Delete key. The two controls replace both, and
+    // the sentence that named the shortcut would be an instruction nobody can
+    // follow.
+    ui.inspector.appendChild(touchActions(id, name));
+  } else {
+    const copyHint = document.createElement("p");
+    copyHint.className = "empty";
+    copyHint.textContent = "Press ⌘C (Ctrl+C on Windows/Linux) to copy a pointer to this element for the agent.";
+    ui.inspector.appendChild(copyHint);
+  }
   ui.inspector.appendChild(identityBlock(id, node));
 
   const styleMap = styleMapOf(node);
@@ -1849,6 +2025,104 @@ function renderInspector() {
     ui.inspector.appendChild(contentBlock(id, node));
   }
 }
+
+/**
+ * One sentence, two input methods.
+ *
+ * The chrome speaks in mouse words — "click", "press ⌘C" — because it grew up on
+ * a desktop. A phone reader should not be told to click.
+ *
+ * @param {string} mouse the sentence for a pointer.
+ * @param {string} finger the sentence for a finger.
+ * @returns {string}
+ */
+function pickVerb(mouse, finger) {
+  return isTouch() ? finger : mouse;
+}
+
+/**
+ * Delete, armed by the first tap.
+ *
+ * A destructive button under a thumb needs one more step than a destructive key
+ * under a hand: the keyboard has the whole row of keys between Delete and
+ * everything else, and a phone has a fingertip that covers three controls. The
+ * second tap within four seconds commits, and anything else disarms it.
+ */
+let armedDelete = null;
+
+function disarmDelete() {
+  if (armedDelete === null) return;
+  clearTimeout(armedDelete.timer);
+  armedDelete.button.textContent = "Delete";
+  delete armedDelete.button.dataset.armed;
+  armedDelete = null;
+}
+
+function armDelete(button, id) {
+  disarmDelete();
+  armedDelete = {
+    id,
+    button,
+    timer: setTimeout(() => disarmDelete(), 4000),
+  };
+  button.dataset.armed = "true";
+  button.textContent = "Delete again?";
+}
+
+/**
+ * The two actions a finger cannot reach otherwise: hand the agent a pointer, and
+ * remove an element.
+ *
+ * Both exist only in the touch layout. A mouse reader keeps the keys, and the
+ * inspector stays a list of properties rather than a toolbar.
+ */
+function touchActions(id, name) {
+  const row = document.createElement("div");
+  row.className = "inspector-actions";
+
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.textContent = "Copy pointer";
+  copy.title = "Copy the pointer to this element for the agent";
+  copy.addEventListener("click", () => { void copyPointerForAgent(id, name); });
+
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "danger";
+  remove.textContent = "Delete";
+  remove.disabled = state.readOnly;
+  remove.title = state.readOnly
+    ? "The file is read only, so nothing can be removed"
+    : "Remove this element from the file";
+  remove.addEventListener("click", () => {
+    if (armedDelete !== null && armedDelete.id === id) {
+      disarmDelete();
+      void commit([{ op: "remove", target: id }]);
+      return;
+    }
+    armDelete(remove, id);
+  });
+
+  row.append(copy, remove);
+  return row;
+}
+
+/**
+ * A field the keyboard would cover.
+ *
+ * iOS overlays the keyboard instead of resizing the layout, so a field focused at
+ * the bottom of a full-height inspector sits under the keyboard with nothing
+ * scrolling to it: focused and invisible. Chrome on Android resizes the visual
+ * viewport instead, which leaves the field visible only if the panel has already
+ * scrolled — the same scroll answers both. The delay is the keyboard's animation;
+ * measuring before it starts puts the field where the keyboard is about to be.
+ */
+ui.inspector.addEventListener("focusin", (event) => {
+  const field = event.target;
+  if (field === null || typeof field.tagName !== "string") return;
+  if (!["INPUT", "TEXTAREA", "SELECT"].includes(field.tagName)) return;
+  setTimeout(() => field.scrollIntoView({ block: "center" }), 250);
+});
 
 function sectionHead(id, label, folded) {
   const head = document.createElement("button");
@@ -2058,9 +2332,14 @@ function textControl(id, property, value, { type = "text", scrub = false, min, m
   const send = (next) => commit([{ op: "set", target: id, prop: `style:${property}`, value: next }]);
   input.addEventListener("change", () => send(input.value));
   if (scrub) {
-    input.className = "scrub";
-    input.title = "Drag left or right to change, or type a value";
-    attachScrub(input, send);
+    // Dragging a number sideways is a mouse gesture. A finger on a field wants the
+    // keyboard, and a scrub cancels the press — the tap would focus nothing and the
+    // keyboard would never open.
+    input.title = isTouch() ? "Type a value" : "Drag left or right to change, or type a value";
+    if (!isTouch()) {
+      input.className = "scrub";
+      attachScrub(input, send);
+    }
   }
   return input;
 }
@@ -2182,6 +2461,9 @@ function findNode(id) {
 function select(id, options = {}) {
   state.selection = id;
   state.selectionPage = id ? options.pageId ?? null : null;
+  // An armed Delete belongs to the element it was armed on. Selecting anything
+  // else — including nothing — puts it back to "Delete".
+  disarmDelete();
   // Selecting something is also standing on it: the canvas then shows it solid
   // and its own children dashed, ready for the next click down. Nothing selected
   // is back to the first rung — the page's own children.
@@ -2327,19 +2609,174 @@ function claimKeyboardFocus() {
   }
 }
 
+/**
+ * Every finger on the viewport, by pointer id.
+ *
+ * One finger pans, moves or resizes; two fingers pinch. This table is what tells
+ * the two apart — `pointerType` says "touch" for all of them, and the second
+ * finger has to cancel whatever the first one started.
+ */
+const pointers = new Map();
+
+/** The pinch in flight: the midpoint and camera it started from. */
+let pinch = null;
+
+function midpointOf(a, b) {
+  return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+}
+
+function distanceOf(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+/** The two fingers a pinch is made of, in the order they arrived. */
+function pinchFingers() {
+  return [...pointers.values()];
+}
+
+/**
+ * Drop the drag in flight and put back whatever it had painted.
+ *
+ * `pointercancel` and the second finger of a pinch both need this. It used to be
+ * written once, inside the cancel handler, and the pinch would have been a second
+ * copy of it: a cancelled gesture left `.moving` on (so the design's text stopped
+ * being selectable) and left the preview transform on the element.
+ *
+ * @returns {object|null} the drag that was dropped, or null when there was none.
+ */
+function cancelDrag() {
+  if (drag === null) return null;
+  const current = drag;
+  drag = null;
+  ui.viewport.classList.remove("panning");
+  setDragging(false);
+  if (current.element) {
+    if (current.kind === "maybe-move") current.element.style.translate = "";
+    if (current.kind === "page") {
+      current.element.style.left = `${current.originX}px`;
+      current.element.style.top = `${current.originY}px`;
+    }
+    if (current.kind === "resize") {
+      current.element.style.width = `${current.startWidth}px`;
+      current.element.style.height = `${current.startHeight}px`;
+    }
+  }
+  drawOverlay();
+  return current;
+}
+
+/** Begin a pinch from the two fingers that are down. */
+function startPinch() {
+  cancelDrag();
+  const [a, b] = pinchFingers();
+  const mid = midpointOf(a, b);
+  pinch = {
+    camera: { ...state.camera },
+    from: mid,
+    last: mid,
+    distance: distanceOf(a, b),
+  };
+  ui.viewport.classList.add("panning");
+}
+
+/**
+ * End a pinch, landing on 1:1 when the fingers stopped near it.
+ *
+ * The ladder keeps 100% as a stop, and a wheel step is what normally stops on it.
+ * A pinch arrives wherever the fingers left it, so the stop is applied once, at
+ * release, holding the point under the fingers still. The anchor is the last
+ * midpoint, not the finger that happened to lift first: lifting one finger is not
+ * a move of the other.
+ */
+function endPinch() {
+  if (pinch === null) return;
+  const anchor = pinch.last;
+  pinch = null;
+  ui.viewport.classList.remove("panning");
+  const snapped = snapToOne(state.camera, anchor);
+  if (snapped === state.camera) return;
+  state.camera = snapped;
+  applyCamera();
+  drawOverlay();
+}
+
+/**
+ * Whether a viewport point is inside the selected element's box.
+ *
+ * A selected *page* is not a box to drag by its body: its label is, and a finger
+ * anywhere else on a full-page artboard means "pan".
+ */
+function pointInSelection(clientX, clientY) {
+  if (!state.selection) return false;
+  const element = (state.selectionPage ? elementInPage(state.selectionPage, state.selection) : null)
+    ?? elementForId(state.selection);
+  if (!element || element.classList?.contains("page-box")) return false;
+  const rect = element.getBoundingClientRect();
+  return clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom;
+}
+
+/**
+ * Select what a press landed on, stepping down a rung when the press is the
+ * second of a double-press.
+ *
+ * @param {{id: string, pageId: string|null, kind: string, element: Element}} hit
+ *   what `targetFromEvent` answered.
+ * @param {PointerEvent} event the press itself, for the double-press measurement.
+ * @returns {{pageId: string, node: object}} the selection it made.
+ */
+function selectAtPress(hit, event) {
+  const target = pressTarget(hit.id, hit.pageId, { drill: isRepeatPress(event, hit.id) })
+    ?? { pageId: hit.pageId, node: treeNodeFor(hit.id) ?? { id: hit.id } };
+  select(target.node.id, { expand: true, pageId: target.pageId });
+  return target;
+}
+
 ui.viewport.addEventListener("pointerdown", (event) => {
   claimKeyboardFocus();
   // Any press that starts a gesture — pan, drag, a second press of a
   // double-click — is the pointer taking over from the glide.
   stopCameraAnim();
+  // A sheet covers the canvas while it is open: the tap that dismisses it is not
+  // also a statement about the design.
+  closeMore();
   const target = event.target;
   // The panel toggles sit on the canvas but they are not the canvas. Without
   // this the click falls through to "nothing was hit", which clears the
   // selection — folding a panel away would also throw away what was selected.
   if (target?.closest?.(".edge-toggle")) return;
-  const handle = target?.classList?.contains("handle") ? target : null;
 
-  if (handle && state.selection) {
+  pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+  // Two fingers are a pinch, whatever the first finger had started. A third is
+  // ignored: two midpoints make a gesture, three make an argument.
+  if (pointers.size === 2) {
+    startPinch();
+    capturePointer(ui.viewport, event.pointerId);
+    event.preventDefault();
+    return;
+  }
+  if (pointers.size > 2) {
+    event.preventDefault();
+    return;
+  }
+
+  const handle = target?.classList?.contains("handle") ? target : null;
+  const label = target?.classList?.contains("page-label") ? target : null;
+  const onBackground = target === ui.viewport || target === ui.canvas;
+  const hit = onBackground ? null : targetFromEvent(event);
+  // What the press means is one table in `gestures.mjs`: a mouse selects and
+  // drags with one gesture, a finger pans unless it lands on what it has already
+  // picked. A finger covers the thing it presses, and a press that dragged
+  // whenever it landed on a page would leave nowhere to pan a canvas whose pages
+  // fill the screen.
+  const intent = pressIntent({
+    touch: event.pointerType !== "mouse",
+    onHandle: handle !== null && state.selection !== null,
+    onLabel: label !== null || event.altKey,
+    onBackground,
+    onSelection: pointInSelection(event.clientX, event.clientY),
+  });
+
+  if (intent === "resize") {
     const element = elementForId(state.selection);
     if (element) {
       setDragging(true);
@@ -2353,8 +2790,7 @@ ui.viewport.addEventListener("pointerdown", (event) => {
     }
   }
 
-  const label = target?.classList?.contains("page-label") ? target : null;
-  if (label || event.altKey) {
+  if (intent === "page-move") {
     const pageBox = target.closest(".page-box");
     if (pageBox) {
       // A press on the label is also a statement about which page this is. The label is
@@ -2379,13 +2815,31 @@ ui.viewport.addEventListener("pointerdown", (event) => {
     }
   }
 
-  if (target === ui.viewport || target === ui.canvas) {
-    // The background is the one place with nothing under it, so a press here is
-    // a candidate for "clear the selection" — but only if the pointer never
-    // moves. Panning the canvas is not a way of saying "select nothing".
+  if (intent === "move") {
+    // A finger inside the selected box moves that box, even where the pixel under
+    // it belongs to a child. The child is what the next tap drills into, and a
+    // drag that moved it instead would make the selection feel like it had picked
+    // something else. A press that never moves is still a tap, which is why the
+    // hit travels with the drag.
+    const element = elementForId(state.selection);
+    if (element) {
+      drag = { kind: "maybe-move", id: state.selection, startX: event.clientX, startY: event.clientY, moved: false, element, tapHit: hit };
+      setDragging(true);
+      capturePointer(ui.viewport, event.pointerId);
+      event.preventDefault();
+      return;
+    }
+  }
+
+  if (intent === "pan") {
+    // The background, or anywhere on the design when a finger is doing the
+    // pointing. What it landed on is remembered, because a press that never moves
+    // is a tap that selects it — the finger's substitute for the mouse's
+    // select-and-drag.
     drag = {
       kind: "pan", startX: event.clientX, startY: event.clientY,
       originX: state.camera.x, originY: state.camera.y, moved: false,
+      tapHit: onBackground ? null : hit,
     };
     ui.viewport.classList.add("panning");
     capturePointer(ui.viewport, event.pointerId);
@@ -2398,16 +2852,13 @@ ui.viewport.addEventListener("pointerdown", (event) => {
     return;
   }
 
-  const hit = targetFromEvent(event);
   if (hit) {
     // A press takes the level the pointer is offering — the box the solid hover
     // outline is already drawing — not the deepest element under the cursor and
     // not one of its children. That is what makes a click a safe gesture: it
     // selects the card, and a drag that follows moves the card, not the word
     // under the cursor. Stepping inside is a double-click (`drill`).
-    const target = pressTarget(hit.id, hit.pageId, { drill: isRepeatPress(event, hit.id) })
-      ?? { pageId: hit.pageId, node: treeNodeFor(hit.id) ?? { id: hit.id } };
-    select(target.node.id, { expand: true, pageId: target.pageId });
+    const target = selectAtPress(hit, event);
     // A page is placed by `data-canvas`, and that is the only spelling for it.
     // This used to fall through to the frame path below, which writes
     // `position:absolute` plus `left`/`top`: the canvas ignores those on a page
@@ -2455,7 +2906,31 @@ function pageDrag(pageBox, id, event) {
  * pan branch has been paying since it was fixed.
  */
 ui.viewport.addEventListener("pointermove", (event) => {
+  if (pointers.has(event.pointerId)) pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+
+  if (pinch !== null) {
+    const [a, b] = pinchFingers();
+    if (b === undefined) return;
+    const mid = midpointOf(a, b);
+    pinch.last = mid;
+    // The world point under the midpoint it started at is put under the midpoint
+    // now: one formula covers the zoom and the two-finger pan, so the drawing
+    // never slides out from under the fingers holding it.
+    state.camera = pinchCamera({
+      camera: pinch.camera,
+      from: pinch.from,
+      to: mid,
+      ratio: pinchRatio(pinch.distance, distanceOf(a, b)),
+    });
+    applyCamera();
+    drawOverlay();
+    return;
+  }
+
   if (!drag) {
+    // A finger that is down but not dragging is not a hover: the boxes already say
+    // what was last touched.
+    if (pointers.size > 0) return;
     const hit = targetFromEvent(event);
     setHovering(hit?.id ?? null, hit?.pageId ?? null);
     return;
@@ -2519,44 +2994,43 @@ ui.viewport.addEventListener("pointermove", (event) => {
  * A cancelled gesture puts the design back and drops the drag state.
  *
  * `pointercancel` arrives when the browser takes the pointer over — a touch
- * scroll, a system gesture, a window losing the pointer. Without a handler the
- * drag stayed set: `.moving` kept the design's text unselectable until the next
- * successful drag ended, and the preview transform stayed on the element. There
- * is no commit here, because a cancelled gesture is one the user did not finish.
+ * scroll, a system gesture, a window losing the pointer. There is no commit here,
+ * because a cancelled gesture is one the user did not finish.
  */
-ui.viewport.addEventListener("pointercancel", () => {
-  if (!drag) return;
-  const current = drag;
-  drag = null;
-  ui.viewport.classList.remove("panning");
-  setDragging(false);
-  if (current.element) {
-    if (current.kind === "maybe-move") current.element.style.translate = "";
-    if (current.kind === "page") {
-      current.element.style.left = `${current.originX}px`;
-      current.element.style.top = `${current.originY}px`;
-    }
-    if (current.kind === "resize") {
-      current.element.style.width = `${current.startWidth}px`;
-      current.element.style.height = `${current.startHeight}px`;
-    }
+ui.viewport.addEventListener("pointercancel", (event) => {
+  pointers.delete(event.pointerId);
+  if (pinch !== null) {
+    pinch = null;
+    ui.viewport.classList.remove("panning");
   }
-  drawOverlay();
+  cancelDrag();
 });
 
 ui.viewport.addEventListener("pointerup", (event) => {
+  pointers.delete(event.pointerId);
+  if (pinch !== null) {
+    // One finger lifted, so the pinch is over. The remaining finger is left inert
+    // until it lifts: a half-pinch that turned into a pan is a jump nobody asked
+    // for.
+    endPinch();
+    return;
+  }
   if (!drag) return;
   const current = drag;
   drag = null;
   ui.viewport.classList.remove("panning");
   setDragging(false);
 
-  // A press on the empty canvas that did not pan is a click on nothing, and
-  // clicking nothing clears the selection — the same thing `Escape` does. The
-  // three-pixel threshold is the same one an element drag uses: a click always
-  // arrives with a pixel or two of jitter, and a jittery click is still a click.
+  // A press that never moved is a click: on the empty canvas it clears the
+  // selection — the same thing `Escape` does — and on the design it takes what
+  // it landed on. The three-pixel threshold is the same one an element drag uses:
+  // a click always arrives with a pixel or two of jitter, and a jittery click is
+  // still a click.
   if (current.kind === "pan") {
-    if (!current.moved) select(null);
+    if (!current.moved) {
+      if (current.tapHit) selectAtPress(current.tapHit, event);
+      else select(null);
+    }
     return;
   }
 
@@ -2573,6 +3047,15 @@ ui.viewport.addEventListener("pointerup", (event) => {
         },
       });
     }
+    return;
+  }
+
+  if (current.kind === "maybe-move" && !current.moved) {
+    // A press that did not move is a tap on the design — the finger's way of
+    // taking the next rung. Without this, a tap inside the selection started a
+    // move that never happened and selected nothing, so the second tap of a
+    // double-tap was dead exactly where the first one had just put the selection.
+    if (current.tapHit) selectAtPress(current.tapHit, event);
     return;
   }
 
@@ -2749,9 +3232,7 @@ document.addEventListener("copy", (event) => {
 
   const id = state.selection;
   const name = getAttr(findNode(id), "data-name") || id;
-  const pageId = state.selectionPage ?? pathNodesOf(id)[0]?.id;
-  const where = pageId && pageId !== id ? `. Page id: ${pageId}` : "";
-  const prompt = `Use justSkill tools. Current file ${fileUriOf(state.path)}${where}. Selected node ids: ${id}`;
+  const prompt = pointerSentence(id);
   const ext = state.file.split(".").pop()?.toLowerCase() ?? "";
 
   event.clipboardData.setData("text/plain", prompt);
@@ -2770,6 +3251,41 @@ document.addEventListener("copy", (event) => {
   event.preventDefault();
   toast(`Copied ${name} for the agent`);
 });
+
+/**
+ * The sentence a pointer is: the file, the page when the selection is not the
+ * page, and the node. One spelling, written by ⌘C and by the copy button, so the
+ * agent reads the same thing whichever hand produced it.
+ *
+ * @param {string} id the selected node.
+ * @returns {string}
+ */
+function pointerSentence(id) {
+  const pageId = state.selectionPage ?? pathNodesOf(id)[0]?.id;
+  const where = pageId && pageId !== id ? `. Page id: ${pageId}` : "";
+  return `Use justSkill tools. Current file ${fileUriOf(state.path)}${where}. Selected node ids: ${id}`;
+}
+
+/**
+ * The same copy, for a hand with no ⌘C.
+ *
+ * `text/plain` is all a paste needs; the Lexical type can only be written from a
+ * `copy` event, so the button writes the portable half. A refusal is said out
+ * loud rather than swallowed: a copy that silently copied nothing is worse than
+ * one that says why.
+ *
+ * @param {string} id the selected node.
+ * @param {string} name what to call it in the toast.
+ */
+async function copyPointerForAgent(id, name) {
+  try {
+    await navigator.clipboard.writeText(pointerSentence(id));
+    toast(`Copied ${name} for the agent`);
+  } catch (error) {
+    const reason = error && error.message ? error.message : String(error);
+    toast(`Could not copy the pointer: ${reason}`, "refused");
+  }
+}
 
 // -- host bridge (the DSH right-sidebar tab) ---------------------------------
 
@@ -2889,6 +3405,8 @@ document.getElementById("fit").addEventListener("click", () => fitAll(true));
 document.getElementById("undo").addEventListener("click", undo);
 document.getElementById("redo").addEventListener("click", redo);
 document.getElementById("toggle-problems").addEventListener("click", () => {
+  // Two sheets, one slot at the bottom: opening one closes the other.
+  closeMore();
   ui.problems.hidden = !ui.problems.hidden;
 });
 document.getElementById("export-page").addEventListener("click", () => exportPages(false));
@@ -2898,6 +3416,55 @@ document.getElementById("close-problems").addEventListener("click", () => {
 });
 document.getElementById("fix-text").addEventListener("click", openFixText);
 document.getElementById("fix-save").addEventListener("click", saveFixText);
+
+// -- the more sheet ----------------------------------------------------------
+
+/**
+ * Everything the bar gives up on a phone, in one sheet.
+ *
+ * The narrow bar keeps the actions a finger needs mid-review — the two panel
+ * tabs, Fit, Problems and this — and a phone has no room for Undo, Redo, the
+ * exports, the zoom steps, the file's identity and the version. Those are not
+ * gone: they are one tap away, in the same card language as the Problems sheet,
+ * and the identity rows keep a file that is read-only or has a new version
+ * honest, which on a phone is otherwise stated nowhere.
+ */
+function openMore() {
+  ui.problems.hidden = true;
+  ui.more.hidden = false;
+  ui.moreOpen.setAttribute("aria-expanded", "true");
+}
+
+function closeMore() {
+  if (ui.more.hidden) return;
+  ui.more.hidden = true;
+  ui.moreOpen.setAttribute("aria-expanded", "false");
+}
+
+ui.moreOpen.addEventListener("click", () => {
+  if (ui.more.hidden) openMore();
+  else closeMore();
+});
+ui.moreClose.addEventListener("click", closeMore);
+// An action closes the sheet it was taken from; the version link does not, because
+// it leaves the page and coming back to a closed sheet is not a loss.
+ui.more.addEventListener("click", (event) => {
+  if (event.target.closest?.("[data-close]")) closeMore();
+});
+for (const [id, run] of [
+  ["more-undo", undo],
+  ["more-redo", redo],
+  ["more-export-page", () => exportPages(false)],
+  ["more-export-all", () => exportPages(true)],
+]) {
+  document.getElementById(id).addEventListener("click", run);
+}
+for (const [id, factor] of [["more-zoom-in", 1.15], ["more-zoom-out", 1 / 1.15]]) {
+  document.getElementById(id).addEventListener("click", () => {
+    const rect = ui.viewport.getBoundingClientRect();
+    zoomAt(rect.left + rect.width / 2, rect.top + rect.height / 2, factor);
+  });
+}
 
 /**
  * Read the file back into a textarea so a person can repair what does not parse.
@@ -3027,13 +3594,6 @@ function subscribe() {
   events.onerror = () => { /* EventSource reconnects on its own */ };
 }
 
-window.addEventListener("resize", () => {
-  // A window narrow enough to squeeze a panel re-clamps it, so a remembered
-  // 700px inspector cannot cover the design on a laptop screen — and the
-  // re-clamp goes through the same geometry path as a drag, so giving a column
-  // width back does not slide the drawing sideways with the viewport edge.
-  reclampPanels();
-});
 window.addEventListener("beforeunload", () => {
   navigator.sendBeacon(`/api/bye?t=${encodeURIComponent(TOKEN)}`);
 });
@@ -3097,10 +3657,17 @@ function renderPackageUpdate() {
   if (!ui.versionWrap || !ui.packageVersion) return;
   if (typeof packageUpdate.local !== "string" || packageUpdate.local === "") {
     ui.versionWrap.hidden = true;
+    ui.moreVersion.hidden = true;
     return;
   }
   ui.versionWrap.hidden = false;
   ui.packageVersion.textContent = `v${packageUpdate.local}`;
+  // The bar hides the version pill on a phone, and the version is the one fact a
+  // reader cannot get anywhere else: without it there is no way to tell whether
+  // the running build is the one with the fix. The sheet carries the same pair.
+  ui.moreVersion.hidden = false;
+  ui.moreVersion.textContent = ui.packageVersion.textContent;
+  ui.moreUpdate.hidden = !packageUpdate.updateAvailable;
   if (ui.updateBadge) {
     ui.updateBadge.hidden = !packageUpdate.updateAvailable;
     if (ui.updateBadgeVersion) ui.updateBadgeVersion.textContent = packageUpdate.latest ?? "";

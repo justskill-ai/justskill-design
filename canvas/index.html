@@ -2,7 +2,7 @@
 <html lang="zh">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>JustSkill Design canvas</title>
 <link rel="stylesheet" href="/canvas/styles.css">
 </head>
@@ -34,6 +34,10 @@
     <span class="sep export-sep"></span>
     <button type="button" id="export-page" title="Write the selected page as a standalone HTML file">Export</button>
     <button type="button" id="export-all" title="Write every page">Export all</button>
+    <!-- The narrow bar has room for five controls; everything the wide bar has
+         beyond them lives in this sheet. Its button is hidden where the bar can
+         show the controls themselves. -->
+    <button type="button" id="more-open" aria-controls="more" aria-expanded="false" title="More actions">More</button>
   </div>
 </header>
 
@@ -120,6 +124,16 @@
       </div>
     </div>
   </aside>
+
+  <!--
+    The scrim a sheet leaves over the canvas.
+
+    Only the narrow layout shows it, and only while a panel is open: there the
+    panels are sheets on top of the design, and a tap meant to dismiss one must
+    not also reach the design underneath and change the selection. In the wide
+    layout a panel is a column beside the canvas and there is nothing to cover.
+  -->
+  <div class="scrim" id="scrim" hidden></div>
 </main>
 
 <section class="drawer" id="problems" hidden>
@@ -142,6 +156,48 @@
 </section>
 
 <div class="toast" id="toast" hidden></div>
+
+<!--
+  The more sheet: everything the bar gives up on a phone.
+
+  A narrow bar has room for the two panel tabs, Fit, Problems and this button.
+  Undo, Redo, the exports, the zoom steps, the file's identity and the version
+  are one tap away here rather than gone — the same card language as the Problems
+  sheet, and the same bottom slot, which is why opening one closes the other.
+-->
+<section class="drawer more" id="more" hidden aria-label="More actions">
+  <div class="drawer-head">
+    <span class="drawer-title">
+      <span class="eyebrow">More</span>
+      <span class="more-identity">
+        <span class="more-file" id="more-file">—</span>
+        <span class="pill" id="more-revision">—</span>
+        <span class="pill warn" id="more-readonly" hidden>read only</span>
+      </span>
+    </span>
+    <span class="drawer-actions">
+      <button type="button" class="drawer-close" id="more-close">Close</button>
+    </span>
+  </div>
+  <div class="drawer-body more-body">
+    <div class="more-row">
+      <span class="more-label">Zoom</span>
+      <button type="button" id="more-zoom-out" title="Zoom out">−</button>
+      <span class="zoom" id="more-zoom">100%</span>
+      <button type="button" id="more-zoom-in" title="Zoom in">+</button>
+    </div>
+    <div class="more-grid">
+      <button type="button" id="more-undo">Undo</button>
+      <button type="button" id="more-redo">Redo</button>
+      <button type="button" id="more-export-page" data-close>Export page</button>
+      <button type="button" id="more-export-all" data-close>Export all</button>
+    </div>
+    <p class="more-foot">
+      <span class="pill version" id="more-version" hidden>—</span>
+      <a class="update-badge" id="more-update" href="https://github.com/justskill-ai/justskill-design/releases/latest" target="_blank" rel="noopener noreferrer" hidden>有新版</a>
+    </p>
+  </div>
+</section>
 
 <script type="module" src="/canvas/app.mjs"></script>
 </body>

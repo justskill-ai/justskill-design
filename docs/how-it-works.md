@@ -124,6 +124,22 @@ Either side folds away with the button on the canvas edge or `⌘\` (the tree) a
 state: the panels remember themselves in the browser and never write a byte to
 the design file.
 
+Below 840px wide — a phone, or the plugin's right-sidebar tab narrowed that far —
+the canvas is one column and the panels are sheets. A sheet opens from its edge
+one at a time, covers the canvas over a scrim that closes it, and takes no width
+from the drawing; the bar keeps the two panel tabs, Fit, Problems and a **More**
+sheet with undo, redo, both exports, the zoom steps, the file's identity and the
+version. The gestures are a finger's: one finger pans, two fingers pinch around
+their midpoint and carry the drawing with them, a tap selects, a second tap steps
+a rung in, and a press inside the current selection moves it — a finger cannot
+select and drag in one gesture the way a cursor can, and a canvas whose pages
+fill the screen would have nowhere left to pan. A pinch that ends within a few
+percent of 1:1 lands exactly on it. With no hover, the dashed boxes around the
+selected element's children are drawn from the selection itself, so what the next
+tap will take is still visible. The inspector grows **Copy pointer** and
+**Delete** (the first tap arms it, the second commits), and every control on a
+touch screen is a 44px target.
+
 ## The write funnel
 
 Every write goes through the same path, whether it comes from a command or from

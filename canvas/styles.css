@@ -51,7 +51,26 @@
   --gutter-left: 6px;
   --gutter-right: 6px;
 
+  /*
+   * The bar's own measurements and the sheet a narrow screen opens a panel in.
+   *
+   * `--bar-h` is the row the bar occupies and the pills' height; `--tap` is the
+   * height of a control inside a pill. Both grow under a finger — see
+   * `body[data-touch]` — because 26px is a target for a cursor, not for a
+   * fingertip. `--sheet-w` is how much of the canvas a panel covers when it is a
+   * sheet rather than a column: most of it, with the design still visible beside
+   * it, and never more than a finger can swipe out of the way.
+   */
+  --bar-h: 36px;
+  --tap: 26px;
+  --sheet-w: min(320px, 86vw);
+
   color-scheme: light;
+}
+
+body[data-touch] {
+  --bar-h: 52px;
+  --tap: 44px;
 }
 
 * { box-sizing: border-box; }
@@ -63,6 +82,9 @@ html, body {
   color: var(--chrome-ink);
   font: 13px/1.5 -apple-system, "SF Pro Text", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   overflow: hidden;
+  /* A downward drag on the canvas must not pull the page to refresh: this page
+     owns its gestures, and a pull-to-refresh mid-review throws the work away. */
+  overscroll-behavior: none;
 }
 
 body { display: block; }
@@ -85,7 +107,7 @@ body { display: block; }
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  height: 36px;
+  height: var(--bar-h);
   padding: 0;
   border: 0;
   background: none;
@@ -100,7 +122,7 @@ body { display: block; }
   flex: none;
   align-items: center;
   gap: 4px;
-  height: 36px;
+  height: var(--bar-h);
   padding: 0 6px;
   background: var(--chrome-pill);
   border: 1px solid var(--chrome-line);
@@ -131,7 +153,7 @@ body { display: block; }
    thing a canvas this cramped must still show. */
 .bar[data-fit="micro"] #export-all { display: none; }
 
-.bar button { height: 26px; padding: 0 9px; border-radius: 999px; }
+.bar button { height: var(--tap); padding: 0 9px; border-radius: 999px; }
 
 .brand { font-weight: 600; letter-spacing: 0.02em; padding-left: 6px; }
 .file { color: var(--chrome-dim); }
@@ -203,6 +225,10 @@ button {
   border-radius: 7px;
   padding: 3px 9px;
   cursor: pointer;
+  /* A tap that lands on a control is the control's: the 300ms wait for a possible
+     double-tap zoom, and the zoom itself, belong to the canvas, which is the only
+     surface that wants a double-tap. */
+  touch-action: manipulation;
 }
 
 button:hover { background: var(--chrome-hover); color: var(--chrome-ink); }
@@ -251,13 +277,19 @@ button.active { border-color: var(--chrome-accent); color: var(--chrome-accent);
 /* -- layout ----------------------------------------------------------------- */
 
 #stage {
+  /* `100dvh` follows the address bar as it collapses; `100vh` is the fallback for
+     a browser that does not know the unit, where a fixed 100vh is the best there
+     is. A phone that keeps the tall `vh` leaves the bottom of the canvas under the
+     browser's own chrome, which is a strip of the field nobody can reach. */
   height: 100vh;
+  height: 100dvh;
   display: grid;
   grid-template-columns:
     var(--panel-left) var(--gutter-left)
     minmax(0, 1fr)
     var(--gutter-right) var(--panel-right);
   min-height: 0;
+  position: relative;
 }
 
 /*
@@ -546,6 +578,19 @@ button.active { border-color: var(--chrome-accent); color: var(--chrome-accent);
   background-size: 26px 26px;
   cursor: default;
   min-width: 0;
+  /*
+   * The canvas owns its gestures.
+   *
+   * Without this the browser claims a one-finger drag as a scroll and a two-finger
+   * drag as a page zoom: the pan never starts (a `pointercancel` arrives first),
+   * and a pinch scales the whole chrome with the design inside it. `none` hands
+   * every touch that starts here to the pointer handlers, which is where the
+   * camera lives.
+   */
+  touch-action: none;
+  /* A long press on a photograph inside a page is a press on the design, not a
+     request for the system's share sheet. */
+  -webkit-touch-callout: none;
 }
 
 .viewport[data-zoom="far"] { background-image: none; }
@@ -1068,6 +1113,255 @@ dl.attrs dd { margin: 0 0 6px; font-family: ui-monospace, SFMono-Regular, Menlo,
 
 .toast.refused { border-color: var(--chrome-danger); }
 
+/* -- the scrim -------------------------------------------------------------- */
+
+/*
+ * What a sheet leaves over the canvas.
+ *
+ * Only the narrow layout shows it, and only while a panel is open: there the
+ * panels sit on top of the design, so a tap that dismisses one must not also
+ * reach the design underneath and change the selection. It sits above the canvas
+ * and below the panels and the bar, which keep their own controls.
+ */
+.scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 14;
+  background: rgba(20, 19, 15, 0.16);
+  touch-action: none;
+}
+
+/* -- the more sheet --------------------------------------------------------- */
+
+/*
+ * The bottom slot the Problems sheet already uses, holding what the narrow bar
+ * has no room for. Same card, same edges, same close button: a reader should not
+ * have to learn a second kind of panel to press Undo on a phone.
+ */
+.more-identity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.more-file {
+  color: var(--chrome-dim);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.more-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 12px;
+}
+
+.more-row { display: flex; align-items: center; gap: 8px; }
+
+.more-label {
+  margin-right: auto;
+  color: var(--chrome-dim);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.more-row button { min-width: 44px; height: 30px; }
+
+.more-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+.more-grid button { flex: 1 1 96px; height: 30px; }
+
+.more-foot { display: flex; align-items: center; gap: 8px; margin: 0; }
+
+/* -- the inspector's touch actions ------------------------------------------ */
+
+/*
+ * Copy pointer and Delete, which exist only where there is no keyboard to press
+ * on. The row is built by `renderInspector` in the touch layout, so the mouse
+ * layout never carries it.
+ */
+.inspector-actions { display: flex; gap: 6px; margin: 0 0 8px; }
+
+.inspector-actions button {
+  flex: 1;
+  min-height: 40px;
+  border: 1px solid var(--chrome-line);
+  border-radius: 8px;
+  background: var(--chrome-pill);
+  color: var(--chrome-ink);
+}
+
+.inspector-actions button:hover { background: var(--chrome-hover); }
+.inspector-actions button.danger { color: var(--chrome-danger); border-color: var(--chrome-danger); }
+
+/* Armed by the first tap, committed by the second: see `armDelete` in app.mjs. */
+.inspector-actions button[data-armed="true"] {
+  background: var(--chrome-danger);
+  border-color: var(--chrome-danger);
+  color: #ffffff;
+}
+
+/* -- narrow layout: one column, panels as sheets ---------------------------- */
+
+/*
+ * The narrow layout is chosen by `layoutFor()` in `canvas/layout.mjs` and
+ * published as `body[data-layout]`, not by a media query: the canvas also runs
+ * inside the DSH right-sidebar iframe, where the window is not what the canvas
+ * has.
+ *
+ * Three columns become one. The panels stop being columns and become cards over
+ * the canvas, in the space under the bar, so the drawing gets the whole width and
+ * a panel never takes room from it. The bar is inset past two icon tabs, because
+ * on a phone the folded-panel control is the only way back into a panel and it
+ * has to sit where a thumb can reach it.
+ */
+body[data-layout="narrow"] #stage { grid-template-columns: minmax(0, 1fr); }
+
+/* The wide layout names its columns; a single-column grid has to say so again. */
+body[data-layout="narrow"] .viewport { grid-column: 1; }
+
+body[data-layout="narrow"] #panel-left,
+body[data-layout="narrow"] #panel-right {
+  position: absolute;
+  top: calc(8px + var(--bar-h) + 8px);
+  bottom: 8px;
+  z-index: 16;
+  width: var(--sheet-w);
+  margin: 0;
+  box-shadow: var(--chrome-shadow-drawer);
+}
+
+body[data-layout="narrow"] #panel-left { left: 8px; }
+body[data-layout="narrow"] #panel-right { right: 8px; }
+
+body[data-layout="narrow"] .divider { display: none; }
+
+body[data-layout="narrow"] .bar {
+  top: 8px;
+  left: calc(8px + 44px + 8px);
+  right: calc(8px + 44px + 8px);
+  justify-content: center;
+}
+
+/* The narrow bar has no brand block: the pills are the whole of it. */
+body[data-layout="narrow"] .bar-left { display: none; }
+
+body[data-layout="narrow"] .edge-toggle {
+  top: 12px;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+
+body[data-layout="narrow"] .edge-toggle.left { left: 8px; }
+body[data-layout="narrow"] .edge-toggle.right { right: 8px; }
+
+/*
+ * What the narrow bar keeps, and what moves into the more sheet.
+ *
+ * Fit stays: after a pinch it is the one control that puts a page back on the
+ * screen. The zoom steps, undo, redo, the exports, the identity pills and the
+ * version are in the sheet — there is no width for them, and a phone user reaches
+ * the sheet in one tap.
+ */
+body[data-layout="narrow"] .bar :is(#undo, #redo, .sep, #zoom-out, #zoom-in, .version-wrap, #export-page, #export-all) { display: none; }
+
+/* The wide ladder gives Fit up at its narrowest steps; on a phone it is the point. */
+body[data-layout="narrow"] .bar #fit { display: inline-flex; }
+
+body[data-layout="narrow"] .bar:is([data-fit="mini"], [data-fit="micro"]) #zoom-label { display: none; }
+
+/* At the last step the Problems label goes and its count stays: a warning count is
+   the one thing a canvas this cramped must still show, and the count is legible
+   without the word. */
+body[data-layout="narrow"] .bar[data-fit="micro"] .problems-label { display: none; }
+
+#more-open { display: none; }
+body[data-layout="narrow"] #more-open { display: inline-flex; }
+
+body[data-layout="narrow"] .drawer {
+  left: 8px;
+  right: 8px;
+  bottom: calc(8px + env(safe-area-inset-bottom, 0px));
+  max-height: 62%;
+}
+
+body[data-layout="narrow"] .toast {
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  max-width: 88vw;
+}
+
+/* -- touch ------------------------------------------------------------------ */
+
+/*
+ * Targets for a fingertip.
+ *
+ * 44px is the size a finger hits without aiming (WCAG 2.5.5); 26px is what the
+ * same control can be for a cursor. The rule is on `body[data-touch]` rather than
+ * on the width, because a tablet in the wide layout is still a fingertip and a
+ * narrow laptop window is still a mouse.
+ *
+ * Small icons keep their drawing and grow a hit area with a pseudo-element: a
+ * 44px chevron beside a 13px label would push the tree apart, and the tree is the
+ * thing being read.
+ */
+body[data-touch] .bar button { min-width: 44px; padding: 0 10px; }
+
+body[data-touch] .head-button { width: 36px; height: 36px; border-radius: 8px; }
+body[data-touch] .head-button svg { width: 16px; height: 16px; }
+
+body[data-touch] .edge-toggle { width: 44px; height: 44px; }
+
+body[data-touch] .tree-row { min-height: 40px; padding-top: 0; padding-bottom: 0; }
+
+body[data-touch] .chevron { position: relative; }
+
+/* A triangle is 14px; a row is 40. The drawing stays, the press area grows. */
+body[data-touch] .chevron::after {
+  content: "";
+  position: absolute;
+  inset: -13px -9px;
+}
+
+body[data-touch] .section-head { padding: 12px 2px; }
+body[data-touch] .seg-option { padding: 9px 2px; }
+
+body[data-touch] .field input,
+body[data-touch] .field select,
+body[data-touch] .field textarea {
+  min-height: 38px;
+  /* 16px is the size below which iOS Safari zooms the whole page when a field
+     takes focus: the layout jumps sideways and the panel scrolls away from the
+     field that was just pressed. */
+  font-size: 16px;
+}
+
+body[data-touch] .field input[type="color"] { height: 40px; }
+
+body[data-touch] .drawer-actions button { height: 40px; }
+body[data-touch] .more-row button,
+body[data-touch] .more-grid button { height: 44px; }
+
+/*
+ * The resize handle's hit area.
+ *
+ * The dot stays 9px — it is a corner mark, and nine pixels of ink at every corner
+ * is already a lot — and a 27px square around it is what a finger aims at.
+ */
+body[data-touch] .handle::after {
+  content: "";
+  position: absolute;
+  inset: -9px;
+}
+
+/* A page name is a control on touch: it selects the page, moves it, and takes the
+   double-tap that fits it. */
+body[data-touch] .page-label { padding: 6px 12px; }
+
 /* -- hidden ----------------------------------------------------------------- */
 
 /*
@@ -1088,17 +1382,21 @@ dl.attrs dd { margin: 0 0 6px; font-family: ui-monospace, SFMono-Regular, Menlo,
 /* -- embedded mode ---------------------------------------------------------
  *
  * The DSH plugin iframes the canvas in a right-sidebar tab. The layer tree and
- * inspector are folded by `enterEmbed()` in app.mjs; the bar itself keeps only
- * what a narrow panel can use: the brand, the version, zoom and Fit. Hiding by
- * attribute rather than waiting for `applyBarFit()` also makes the first paint
- * correct, before the bar has measured a single pill.
+ * inspector are folded by `enterEmbed()` in app.mjs; in the wide layout the bar
+ * itself keeps only what a narrow panel can use: the brand, the version, zoom and
+ * Fit. Hiding by attribute rather than waiting for `applyBarFit()` also makes the
+ * first paint correct, before the bar has measured a single pill.
  *
  * Every `.pill` used to go, which took the version with it: the one thing a
  * sidebar reader cannot learn anywhere else. The file name, the revision and
  * the read-only warning are about this file; the version is about the build
  * answering the question "is this the release with the fix?". It stays.
+ *
+ * The narrow layout strips the bar by its own rules and keeps Problems, so this
+ * one stops at the wide layout: a right-sidebar canvas on a phone is still a
+ * phone, and its diagnostics are still the thing to reach.
  */
-body[data-embed] :is(.bar-left .file, .bar-left .pill:not(.version), .bar-left .warn,
+body[data-embed][data-layout="wide"] :is(.bar-left .file, .bar-left .pill:not(.version), .bar-left .warn,
   #toggle-problems, .export-sep, #export-page, #export-all) {
   display: none !important;
 }

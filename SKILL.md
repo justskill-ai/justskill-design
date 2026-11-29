@@ -323,7 +323,9 @@ Picking one element and pressing `⌘C` copies a pointer to it, not the design:
 <id>`, confirmed by a toast. (`Page id:` appears only when the selection is not
 itself a page.) A user who pastes that into the chat is pointing at one node in
 this file — read it with `show`, then change it. This is the normal way a user
-asks for a small adjustment, so tell them the shortcut when the canvas opens.
+asks for a small adjustment, so tell them the shortcut when the canvas opens. On
+touch there is no `⌘C`: the inspector carries a **Copy pointer** button that
+writes the same sentence, and the paste works the same way.
 
 The canvas has three columns: a layer tree (every page, its elements nested,
 opening fully collapsed, with expand-all and collapse-all in the header — picking
@@ -332,6 +334,18 @@ design, and the selected element's properties in sections. The right panel only 
 it cannot add a declaration the file does not carry, so use `set` for that. Either
 panel folds away with `⌘\` / `⇧⌘\` or the button on the canvas edge, and either
 edge drags to resize; that state lives in the browser, never in the file.
+
+At phone width — a phone, or the plugin's right-sidebar tab narrowed that far —
+the canvas is one column. The two panels are sheets that open from the edges, one
+at a time, over a scrim that closes them; the bar keeps the two panel tabs, Fit,
+Problems and a **More** sheet holding undo, redo, both exports, the zoom steps,
+the file's identity and the version. A finger pans with one finger and pinches
+with two; a tap selects, a second tap steps a rung in, and a press inside the
+current selection moves it. With no hover, the dashed boxes around the selected
+element's children are the only sign of what that second tap will take. The
+inspector grows **Copy pointer** and **Delete** (the first tap arms, the second
+commits), the layer tree's parent rows are how a finger walks back up a rung, and
+every control is a 44px target.
 
 Close the tab and the service exits. The user can also `set` from the command
 line while the canvas is open: both writers re-read the file first.

@@ -1929,7 +1929,7 @@ window.__ModuleLoader__.load({
      * ------------------------------------------------------------------ */
 
     const CSS = `
-.jsk-page{position:relative;height:100%;min-height:0;display:flex;flex-direction:column;padding:24px 32px 0;background:var(--dsw-alias-bg-layer-1,#fbfbfc);color:var(--dsw-alias-label-primary,#1b1f26);font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Segoe UI",sans-serif;box-sizing:border-box}
+.jsk-page{position:relative;height:100%;min-height:0;display:flex;flex-direction:column;padding:24px 32px 0;background:var(--dsw-alias-bg-layer-1,#fbfbfc);color:var(--dsw-alias-label-primary,#1b1f26);font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Segoe UI",sans-serif;box-sizing:border-box;container:workbench / inline-size}
 .jsk-page *{box-sizing:border-box}
 .jsk-head{display:flex;align-items:flex-start;justify-content:space-between;gap:20px}
 .jsk-brand{display:flex;align-items:center;gap:13px;min-width:0}
@@ -1960,7 +1960,7 @@ window.__ModuleLoader__.load({
 .jsk-sep{width:1px;height:11px;background:var(--dsw-alias-border-l2,#e7e9ee)}
 .jsk-stats-right{margin-left:auto;color:var(--dsw-alias-label-tertiary,#9aa2af)}
 .jsk-badge-warn{color:#a06a12;background:#fdf3e3;border-radius:5px;padding:1px 6px;font-size:11px}
-.jsk-list{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:12px;padding-bottom:8px}
+.jsk-list{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:12px;padding-bottom:8px;overscroll-behavior:contain}
 .jsk-group{flex:none;border:1px solid var(--dsw-alias-border-l2,#e7e9ee);border-radius:13px;background:var(--dsw-alias-bg-layer-1,#fff);overflow:hidden;box-shadow:0 1px 2px rgba(16,24,40,.03)}
 .jsk-group-head{width:100%;height:44px;display:flex;align-items:center;gap:9px;padding:0 14px;background:var(--dsw-alias-bg-layer-2,#fcfcfd);border:0;border-bottom:1px solid var(--dsw-alias-border-l2,#f0f2f5);color:inherit;font:inherit;text-align:left;cursor:pointer}
 .jsk-group-head:hover{background:var(--dsw-alias-interactive-bg-hover,#f6f7f9)}
@@ -2006,7 +2006,7 @@ window.__ModuleLoader__.load({
 .jsk-modal-sub{margin:0;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary,#68707d)}
 .jsk-modal-search{display:flex;align-items:center;gap:8px;margin:0 18px 10px;padding:0 11px;height:35px;border:1px solid var(--dsw-alias-border-l2,#e7e9ee);border-radius:9px;background:var(--dsw-alias-bg-layer-2,#f7f8fa);color:var(--dsw-alias-label-tertiary,#9aa2af)}
 .jsk-modal-search input{width:100%;border:0;outline:0;background:none;color:var(--dsw-alias-label-primary,#1b1f26);font:inherit;font-size:12.5px}
-.jsk-modal-list{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:2px;padding:0 8px 8px}
+.jsk-modal-list{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:2px;padding:0 8px 8px;overscroll-behavior:contain}
 .jsk-modal-row{display:flex;align-items:center;gap:10px;width:100%;padding:10px;border:0;border-radius:10px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
 .jsk-modal-row:hover{background:var(--dsw-alias-interactive-bg-hover,#f4f6fa)}
 .jsk-modal-row:disabled{cursor:default;opacity:.72}
@@ -2073,6 +2073,61 @@ window.__ModuleLoader__.load({
 .jsk-pagechip-on:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4f6bfe);outline-offset:1px}
 .jsk-pagechip-static{color:var(--dsw-alias-label-tertiary,#9aa2af);cursor:default}
 .jsk-pagechip-note{font-size:10px;line-height:1;padding:2px 5px;border-radius:5px;background:var(--dsw-alias-bg-layer-2,#f4f5f8);color:var(--dsw-alias-label-tertiary,#9aa2af)}
+/* ---- 窄屏与触屏 ----
+   这个页面渲染在 DSH 的主区域里，主区域的宽度在左侧栏展开时小于窗口宽度，所以
+   布局读容器宽度而不是视口宽度。页面自己的内边距是唯一读不到容器的一项：容器
+   查询只能选中容器的后代，选不到容器本身，那一项用视口媒体查询。 */
+@container workbench (max-width:640px){
+.jsk-head{flex-direction:column;align-items:stretch;gap:12px}
+.jsk-brand{gap:10px;align-items:flex-start}
+.jsk-brand-icon{width:36px;height:36px;border-radius:11px}
+.jsk-brand h1{font-size:17px}
+.jsk-brand p{font-size:12px}
+.jsk-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%;padding-top:0}
+.jsk-search{grid-column:1/-1;width:auto;height:44px}
+.jsk-search input{font-size:16px}
+.jsk-button{height:44px;justify-content:center}
+.jsk-error,.jsk-notice{flex-wrap:wrap;align-items:flex-start}
+.jsk-stats{flex-wrap:wrap;gap:8px 12px;margin:12px 0 10px;font-size:11.5px}
+.jsk-sep{display:none}
+.jsk-stats-right{margin-left:0;width:100%}
+.jsk-group{border-radius:11px}
+.jsk-group-head{height:auto;min-height:52px;padding:8px 12px;flex-wrap:wrap;gap:2px 8px}
+.jsk-ws-name{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.jsk-ws-path{order:4;flex-basis:100%}
+.jsk-count{order:3}
+.jsk-grid{grid-template-columns:1fr;gap:8px;padding:10px}
+.jsk-card{display:grid;grid-template-columns:76px minmax(0,1fr);align-items:center;gap:10px;padding:8px}
+.jsk-card-thumb{height:76px}
+.jsk-card-screens{transform:none;gap:3px}
+.jsk-card-mini{width:17px;height:54px}
+.jsk-card-mini:nth-child(2){height:60px}
+.jsk-card-main{gap:3px;padding:0}
+.jsk-card-name{font-size:13.5px}
+.jsk-card-open{width:26px;height:26px}
+.jsk-foot{flex-wrap:wrap;margin:6px 0 12px;padding:8px 12px;white-space:normal;font-size:11.5px}
+.jsk-arrow{display:none}
+.jsk-empty{padding:24px 16px}
+.jsk-modal{width:100%;max-height:84%;border-radius:14px}
+.jsk-modal-backdrop{padding:12px}
+.jsk-modal-head{padding:14px 14px 10px}
+.jsk-modal-search{height:44px}
+.jsk-modal-search input{font-size:16px}
+.jsk-modal-row{min-height:52px}
+.jsk-modal-hint{display:none}
+}
+@media (max-width:640px){
+.jsk-page{padding:14px 14px 0}
+}
+/* 触屏没有悬停：按下时出现的悬停样式会留在屏幕上，卡片看上去一直被选中。
+   顺带把两处只有鼠标能按准的控件抬到 40 像素。 */
+@media (hover:none){
+.jsk-card:hover{border-color:var(--dsw-alias-border-l2,#eaecf1);box-shadow:none;transform:none}
+.jsk-card:hover .jsk-card-open{background:color-mix(in srgb,var(--dsw-alias-bg-layer-1,#fff) 88%,transparent);border-color:var(--dsw-alias-border-l2,#e7e9ee);color:var(--dsw-alias-label-secondary,#68707d)}
+.jsk-pick-card:hover{border-color:var(--dsw-alias-border-l2,#eaecf1);box-shadow:none;transform:none}
+.jsk-switch{height:40px;padding:0 12px;font-size:12px}
+.jsk-picker-workbench{height:40px;padding:0 12px}
+}
 `;
 
     /* ------------------------------------------------------------------ *
