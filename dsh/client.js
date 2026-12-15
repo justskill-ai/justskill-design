@@ -764,7 +764,7 @@ window.__ModuleLoader__.load({
             className: 'jsk-link',
             onClick: () => {
               try {
-                runtime.get('sessions')?.open?.(notice.sessionId);
+                runtime.get('uiWorkspace')?.openSession?.(notice.sessionId);
               } catch {
                 /* ignored */
               }
@@ -2239,25 +2239,6 @@ window.__ModuleLoader__.load({
           window.addEventListener('paste', handleReferencePaste, true);
           return () => window.removeEventListener('paste', handleReferencePaste, true);
         }, 'justskill-design: pointer paste');
-
-        // Keep the current composer's public input face reachable: a paste
-        // happens outside every slot, and turning a pointer into a chip needs
-        // `captureInsertion()` plus the session-scope insert. Contained, because
-        // this entry renders nothing: losing it must not cost the workbench and
-        // the canvas tab their registrations.
-        ctx.slots.inject('conversation.input.overlay', () => {
-          try {
-            return ctx.slots.register({
-              name: 'conversation.input.overlay',
-              id: 'justskill-reference-paste',
-              order: 40,
-            }, ComposerInputBridge);
-          } catch (cause) {
-            console.warn('[justskill-design] composer input face unavailable:', cause);
-            return () => {};
-          }
-        });
-
 
         ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist',
