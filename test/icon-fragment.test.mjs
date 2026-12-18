@@ -1,7 +1,7 @@
 /**
  * An icon can be added through the documented path.
  *
- * `SKILL.md` tells the model to add content with `add --html-file`, and that the
+ * `SKILL.md` tells the model to add content with `add --html -`, and that the
  * fragment "is plain HTML: the model's own language". An `<svg>` is part of that
  * language, and `viewBox` is part of an `<svg>` — the validator has always
  * refused geometry without it (`structure/icon-without-viewbox`).

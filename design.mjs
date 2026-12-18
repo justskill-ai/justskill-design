@@ -42,6 +42,7 @@ export const VERBS = {
   migrate: () => import("./lib/node/verbs/migrate.mjs"),
   tokens: () => import("./lib/node/verbs/tokens.mjs"),
   export: () => import("./lib/node/verbs/export.mjs"),
+  preview: () => import("./lib/node/verbs/preview.mjs"),
   import: () => import("./lib/node/verbs/import.mjs"),
   serve: () => import("./lib/node/verbs/serve.mjs"),
 };
@@ -56,7 +57,7 @@ Verbs:
   format <file> [--check] [--dry-run]
   ls <file> [--pages] [--in <data-id>] [--depth n] [--json]
   show <file> <data-id> [--json]
-  add <file> --html-file f | --html - [--in <data-id>] [--as <id>] [--index n]
+  add <file> --html - | --html-file f [--in <data-id>] [--as <id>] [--index n]
   set <file> <data-id> [--style 'a:b;c:d'] [--text T] [--attr name=value] [--unset name]
   remove <file> <data-id>
   move <file> <data-id> [--before X | --after X | --index n | --into P]
@@ -64,6 +65,7 @@ Verbs:
   migrate <file>
   tokens <file> ls | set <组.名> <值> | rm <组.名>
   export <file> [--page <id>] [--all] [-o path] [--resolve-tokens] [--stdout]
+  preview <file> (--page <id> | --all) [--scale n] [--json]
   import pen <file> [-o out.html] [--report ledger.json]
   serve [<file>] [--port 0] [--ttl 30] [--no-open]
 

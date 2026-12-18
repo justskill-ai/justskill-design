@@ -188,10 +188,12 @@ screen, not after the last one. That is what "the design appears gradually"
 requires: the user watches the screens arrive, instead of receiving a finished
 file.
 
-Start the service in the background — it stays in the foreground by design, so
-run it in the background of your shell or tool — and read the URL it prints.
-On a POSIX shell that looks like this; where the tool has a background-task
-mode, use that instead:
+If a `justskill_canvas` tool is available (DeepSeek Harness with the JustSkill
+Design plugin), call it with the design file and never start a server yourself.
+Otherwise start the service in the background — it stays in the foreground by
+design, so run it in the background of your shell or tool — and read the URL it
+prints. On a POSIX shell that looks like this; where the tool has a
+background-task mode, use that instead:
 
 ```sh
 node design.mjs serve design.html > /tmp/justskill-canvas.log 2>&1 &
@@ -202,7 +204,8 @@ node design.mjs serve design.html > /tmp/justskill-canvas.log 2>&1 &
 has to be parsed, and `--no-open` leaves the browser to you; with `--json`,
 pass `--open` as well if the browser should still open.
 
-Give the user the URL, and say what is coming first. Then build in this order:
+Say what is coming first, and give the user the URL when you started the
+service. Then build in this order:
 
 1. The page shell: the file, the root frame, the background and the first token
    set. Run `validate` once so the page loads clean.
@@ -215,7 +218,11 @@ Give the user the URL, and say what is coming first. Then build in this order:
    at.
 4. After each screen, `validate` the file; a screen that refuses is not a screen
    the user can approve.
-5. If the canvas closes (tab closed, machine slept past the idle timeout), start
+5. Check the pixels before calling it done: `node design.mjs preview
+   design.html --page <page>` writes a PNG under the OS temp directory and
+   prints its path. Read that image when your tools can, fix what it shows
+   with ops, and check again. The render is a check, not a deliverable.
+6. If the canvas closes (tab closed, machine slept past the idle timeout), start
    the service again and give the user the new URL. The design file did not
    disappear.
 
@@ -223,6 +230,13 @@ The canvas watches the file and shows each `add` and `set` as it lands, so the
 design grows in front of the user. That means: build with `add` and `set`, in
 small steps, even when one big fragment would be faster. The visible steps are
 the point — they are also the undo steps.
+
+Never scaffold the design in a helper script or temporary fragment files, and
+do not keep backups or browser profiles. A script that emits pages is a second
+author: it hides the steps from the canvas and from undo. Build straight into
+the file with `add` and `set`. Self-check images come from `preview`; if it
+cannot find a browser it says so — do not start your own. Where no canvas can
+be opened, write in the same order; only the live view is lost.
 
 When a screen needs a photograph and the user supplied none, take one from
 `references/images.md` by subject. A solid colour is the honest placeholder when
@@ -309,13 +323,16 @@ Before asking for approval, check the work, not the user's patience:
   keeps its credit.
 - Colours and spacing that repeat come from tokens, so the theme stays one edit.
 - The canvas Problems badge is empty (or every entry is known and named).
+- If your tools can read images and a browser is available, run `node design.mjs
+  preview design.html --all` and look at every page. If no image render is
+  possible, say so instead of claiming a visual check.
 
 Then send a short checklist and one question: are these pages approved, and is
 anything to be changed? Offer the deliverables the user needs:
-`node design.mjs export design.html --all -o dist` for one HTML file per page.
-`--all` is HTML; an image is one page at a time —
-`node design.mjs export design.html --page home --format png -o home.png`, and
-the same with `svg` when the user needs a vector file.
+`node design.mjs export design.html --all -o dist` for one file per page in
+HTML, or add `--format png` (or `svg`, `jpeg`, `webp`) for images; a single
+page can be delivered with `--page home --format png -o home.png`. Use
+`preview` for your own look, not for delivery.
 
 A "looks good" that is followed by "now code it" is approval. A change request
 goes back to Stage 7; it is not a rejection of the whole route.

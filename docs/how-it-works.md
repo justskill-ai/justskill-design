@@ -79,16 +79,23 @@ node design.mjs validate design.html --json
 node design.mjs format   design.html --check
 node design.mjs ls       design.html --pages
 node design.mjs show     design.html home__title
-node design.mjs add      design.html --html-file card.html --in home__root
+node design.mjs add      design.html --in home__root --html -   # fragment on stdin
 node design.mjs set      design.html home__title --style 'font-size:40px'
 node design.mjs move     design.html home__card --index 0
 node design.mjs rename   design.html home__card product
 node design.mjs migrate  design.html
 node design.mjs remove   design.html home__note
 node design.mjs export   design.html --all -o dist
+node design.mjs preview  design.html --page home
 node design.mjs import   pen some.pen -o design.html
 node design.mjs serve    design.html
 ```
+
+`add` reads the fragment from stdin (`--html -`; a quoted heredoc is the safe
+shell form), so no fragment file has to exist. `--html-file` is only for a
+fragment that is already on disk. `preview` renders one page (`--page <id>`) or
+every page (`--all`) to PNG under the OS temp directory and prints the paths:
+it is the agent's visual check, while `export` is what the user keeps.
 
 `serve` prints a tokenised URL and opens the canvas. The canvas and the CLI
 write through the same funnel, so a drag and a `set` cannot disagree.
@@ -162,7 +169,7 @@ The model cannot see the file, so the receipt is what it has. Every declaration
 is either consumed or reported:
 
 ```
-$ node design.mjs add design.html --html-file card.html --in home__root
+$ node design.mjs add design.html --in home__root --html -   # fragment on stdin
 added:      home__cta, home__cta-label  (2 elements)
 normalized: #fff → #ffffff
 normalized: 12px 12px 12px 12px → 12px

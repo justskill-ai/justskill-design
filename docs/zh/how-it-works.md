@@ -68,16 +68,19 @@ node design.mjs validate design.html --json
 node design.mjs format   design.html --check
 node design.mjs ls       design.html --pages
 node design.mjs show     design.html home__title
-node design.mjs add      design.html --html-file card.html --in home__root
+node design.mjs add      design.html --in home__root --html -   # 片段走 stdin
 node design.mjs set      design.html home__title --style 'font-size:40px'
 node design.mjs move     design.html home__card --index 0
 node design.mjs rename   design.html home__card product
 node design.mjs migrate  design.html
 node design.mjs remove   design.html home__note
 node design.mjs export   design.html --all -o dist
+node design.mjs preview  design.html --page home
 node design.mjs import   pen some.pen -o design.html
 node design.mjs serve    design.html
 ```
+
+`add` 从 stdin 读片段（`--html -`；用带引号的 heredoc 最稳妥），不需要先有片段文件；`--html-file` 只用于已经存在于磁盘上的片段。`preview` 把一页（`--page <id>`）或全部页面（`--all`）渲染成 PNG，写到系统临时目录并打印路径；它是 agent 的视觉自检，`export` 才是给用户的交付物。
 
 `serve` 会打印一个带 token 的 URL，并打开画布。画布和 CLI 走同一个写入漏斗，所以拖拽和 `set` 不可能互相矛盾。
 
@@ -114,7 +117,7 @@ node design.mjs serve    design.html
 模型看不到文件，所以回执就是它拥有的全部。每条声明要么被消费，要么被报告：
 
 ```
-$ node design.mjs add design.html --html-file card.html --in home__root
+$ node design.mjs add design.html --in home__root --html -   # 片段走 stdin
 added:      home__cta, home__cta-label  (2 elements)
 normalized: #fff → #ffffff
 normalized: 12px 12px 12px 12px → 12px

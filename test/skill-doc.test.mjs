@@ -101,3 +101,14 @@ test("the count check would notice a wrong number", () => {
   assert.ok([..."// 40 个属性，按输出顺序".matchAll(STATEMENT)].length > 0);
   assert.ok([..."a fixed set of 45 CSS\nproperties".matchAll(STATEMENT)].length > 0);
 });
+
+test("SKILL.md designs through stdin and states the loop instead of staging scratch files", () => {
+  const skill = read("SKILL.md");
+  assert.match(skill, /--html - <<'HTML'/, "the add example must show a quoted heredoc on stdin");
+  assert.doesNotMatch(skill, /--html-file\s+\/tmp\//, "a temporary fragment file must not be the shown route");
+  assert.match(skill, /No helper script generates pages/, "the no-scaffold rule is missing");
+  assert.match(skill, /## The design loop/, "the closed design loop is missing");
+  assert.match(skill, /justskill_canvas/, "the loop must name the DSH canvas tool conditionally");
+  assert.match(skill, /preview design\.html --page/, "the loop must show how to look at a page");
+  assert.doesNotMatch(skill, /Write the file with `Write`/, "a full-file Write must not be the teaching line");
+});

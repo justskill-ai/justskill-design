@@ -90,7 +90,16 @@ the canvas handshake, the handoff to code, and how to stay soft under pressure
 
 **The design file is the truth. Write it, do not rewrite it.**
 
-- Write the file with `Write`. Give every element a `data-id` and a `data-type`.
+**Design straight into the design file.** No helper script generates pages, no
+fragment is first written to a `.html` file, and no backup, scratch copy or
+browser profile is kept. `add` reads its fragment from stdin (`--html -`); the
+canvas, `validate` and `preview` are the checks. The only files a design turn
+leaves behind are the design file and the exports the user asked for;
+self-check images go under the OS temp directory through `preview`.
+
+- Create a new file with `new` and give every element a `data-id` and a
+  `data-type`. A full-file `Write` is for replacing or importing a file, not for
+  adding screens once the design exists.
 - `format` rewrites a file into canonical form. Use it when a file came from
   somewhere else; do not use it to change a design.
 - Change it with `set`, `add`, `remove`, `move`, `rename`. Never rewrite the whole
@@ -101,6 +110,20 @@ the canvas handshake, the handoff to code, and how to stay soft under pressure
 If the user has the canvas open, you are not the only writer. `set` and friends
 re-read the file first, so they never clobber the user's drag. A full-file
 `Write` does.
+
+## The design loop
+
+1. Open the file (`new` for a new design) and the canvas: `justskill_canvas` if
+   that tool exists, otherwise `serve` in the background with its URL given to
+   the user.
+2. Add one screen, or one part of a change, with `add` or `set`; the open canvas
+   shows it at once. No scratch copy, no helper script.
+3. `validate`; `preview` the screen and read the image if your tool can; fix with ops; repeat.
+4. Hand it to the user; apply their change with ops, then start the next screen
+   at step 2.
+
+Where no canvas can be opened, still write in these steps; the live view is the
+only thing lost.
 
 ## The file
 
@@ -145,7 +168,9 @@ node design.mjs ls design.html --pages
 node design.mjs show design.html home__root
 
 # 2. Add content. The fragment is plain HTML: the model's own language.
-node design.mjs add design.html --html-file /tmp/card.html --in home__root
+node design.mjs add design.html --in home__root --html - <<'HTML'
+<div data-id="home__card" data-type="frame" style="padding:16px"></div>
+HTML
 
 # 3. Change one thing at a time.
 node design.mjs set design.html home__title --style 'font-size:40px;color:#111827'
@@ -158,6 +183,7 @@ node design.mjs tokens design.html rm space.xxl
 
 # 4. Check. Always.
 node design.mjs validate design.html --json
+node design.mjs preview design.html --page home   # look at the printed PNG; not a deliverable
 node design.mjs format design.html --check    # is the file in canonical form?
 node design.mjs migrate design.html           # only if validate asks for it
 
@@ -168,8 +194,9 @@ node design.mjs export design.html --format png --scale 2 -o page.png
 node design.mjs serve design.html
 ```
 
-`add` reads a fragment from `--html-file` or `--html -` (stdin). Prefer a file
-or stdin: a fragment inside shell single quotes breaks on the first apostrophe.
+`add` reads a fragment from `--html -` (stdin) or `--html <fragment>`. Use a
+quoted heredoc as above: no temporary file, and an apostrophe in the copy is
+safe. `--html-file` is only for a fragment that already exists on disk.
 
 ### End a page-editing turn with the pages you changed
 
@@ -374,7 +401,12 @@ line while the canvas is open: both writers re-read the file first.
 |---|---|---|
 | `html` (default) | nothing | One page, or `--all` for a site. Self-contained. |
 | `svg` | nothing | Wraps the page in `<foreignObject>`. A browser draws it; Figma, Illustrator and Sketch show an empty rectangle. |
-| `png` `jpeg` `webp` | a Chrome-family browser, or the canvas | `--scale 1..3`, `--size WxH` |
+| `png` `jpeg` `webp` | a Chrome-family browser, or the canvas | `--scale 1..3`, `--size WxH`; `--all` writes one image per page. |
+
+`preview` renders the same pages to PNG under the OS temp directory for checking:
+one page with `--page <id>`, or every page with `--all`. It is not a deliverable
+and never writes into the project. Use it instead of a screenshot script or a
+browser you launch yourself.
 
 The image formats find a browser already on the machine — no download, no
 bundled Chromium. When there is none the export **fails** and names three ways
@@ -458,22 +490,9 @@ things follow, and they are the ones to tell the user:
 ## What the skill needs at run time
 
 The skill runs from `SKILL.md`, `references/`, `design.mjs`, `lib/` and
-`canvas/` — about 1 MB. The repository also carries media that no command reads:
+`canvas/` — about 1 MB. The repository also carries demo media that no command
+reads: `docs/*.gif`, `docs/*.mp4` and `docs/*.png`, about 10 MB.
 
-| Media only | What it is | Size |
-|---|---|---|
-| `docs/justskill-demo.gif`, `docs/justskill-demo.mp4` | the README demo (English, 30s) | ~4.6 MB |
-| `docs/justskill-demo-zh.gif`, `docs/justskill-demo-zh.mp4` | the same demo in Chinese, for the Chinese README | ~4.6 MB |
-| `docs/*.png` | the screenshots, including the case wall | ~1 MB |
-
-If the skill was copied into the skills directory (not symlinked to a checkout),
-the user can remove those and free about 10 MB; nothing in `validate`, `set`,
-`serve` or `export` changes, and every other file is text:
-
-```sh
-rm -rf docs/*.gif docs/*.mp4 docs/*.png
-```
-
-Ask before removing anything, and never prune a symlinked checkout — that is
-the user's repository. Everything else stays: the docs, examples, tests and
-READMEs are text, small, and worth reading. Keep `LICENSE` and `package.json`.
+If the skill was copied into the skills directory (not symlinked), ask before
+removing those files to free the space; never prune a symlinked checkout — that
+is the user's repository. Keep `LICENSE` and `package.json`.

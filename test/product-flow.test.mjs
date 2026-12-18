@@ -253,3 +253,14 @@ test("the playbook stays a playbook, not a second SKILL.md", () => {
     `${PLAYBOOK_FILE} is ${lines} lines; it expands the route a stage at a time and must stay under ${PLAYBOOK_LINE_LIMIT}, with the route itself in ${SKILL_FILE}`,
   );
 });
+
+test("the canvas stage names both canvas tools and the preview self-check", () => {
+  const stage6 = sectionOf(PLAYBOOK_FILE, "## Stage 6 — Canvas", "## Stage 7 — UI adjustment");
+  assert.match(stage6, /`justskill_canvas`/, "the DSH canvas tool must be the first path");
+  assert.match(stage6, /Otherwise start the service/, "the serve fallback must stay");
+  assert.match(stage6, /preview/, "the playbook must send the agent to preview before sign-off");
+  assert.match(stage6, /Never scaffold the design in a helper script/, "the no-scaffold rule is missing");
+
+  const stage8 = sectionOf(PLAYBOOK_FILE, "## Stage 8 — Page sign-off", "## Stage 9 — Code");
+  assert.match(stage8, /preview design\.html --all/, "the sign-off must look at every page");
+});
