@@ -61,6 +61,83 @@ window.__ModuleLoader__.load({
       return parts[parts.length - 1] || String(file);
     }
 
+    /**
+     * A file's path split into workspace-relative parts. A path outside the
+     * workspace (or on another Windows drive) falls back to the whole path.
+     */
+    function relativeFileParts(filePath, workspacePath) {
+      const path = String(filePath ?? '').replace(/\\/g, '/').replace(/\/+$/, '');
+      const root = String(workspacePath ?? '').replace(/\\/g, '/').replace(/\/+$/, '');
+      let rest = path;
+      if (root !== '') {
+        const pathKey = /^[A-Za-z]:\//.test(path) ? path.toLowerCase() : path;
+        const rootKey = /^[A-Za-z]:\//.test(root) ? root.toLowerCase() : root;
+        if (pathKey === rootKey) rest = '';
+        else if (pathKey.startsWith(`${rootKey}/`)) rest = path.slice(root.length + 1);
+      }
+      const parts = rest.split('/').filter((part) => part !== '');
+      return parts.length === 0
+        ? String(filePath ?? '').split(/[\\/]/).filter((part) => part !== '')
+        : parts;
+    }
+
+    /**
+     * What a design is called on a card. The design title is the name;
+     * without one, the folder that holds the file is the name, because every
+     * design may be called design.html. A file in the workspace root has no
+     * folder to name, so its own name stays first.
+     */
+    function fileDisplay(file, workspace) {
+      const parts = relativeFileParts(file.path, workspace ? workspace.path : '');
+      const name = typeof file.name === 'string' && file.name !== ''
+        ? file.name
+        : (parts[parts.length - 1] || String(file.path));
+      const folderParts = parts.slice(0, -1);
+      const folder = folderParts.length > 0 ? folderParts[folderParts.length - 1] : '';
+      const folderPath = folderParts.join('/');
+      const title = typeof file.title === 'string' ? file.title.replace(/\s+/g, ' ').trim() : '';
+      const primary = title !== '' ? title : (folder !== '' ? folder : name);
+      const secondary = primary === name
+        ? ''
+        : (title !== '' && folderPath !== '' ? `${folderPath}/${name}` : name);
+      return { name, folder, folderPath, primary, secondary };
+    }
+
+    /**
+     * The @ mention DSH's composer reads as a file reference. The quoted form
+     * is the grammar's own for paths with whitespace; a path it cannot spell
+     * returns null instead of pretending to be a reference.
+     */
+    function fileMention(path) {
+      const value = String(path ?? '');
+      if (value === '' || /[\u0000-\u001f\u007f-\u009f"]/.test(value)) return null;
+      return /\s/.test(value) ? `@"${value}"` : `@${value}`;
+    }
+
+    /** Clipboard write with the textarea fallback for an insecure context. */
+    async function writeClipboardText(text) {
+      const clipboard = typeof navigator === 'object' && navigator !== null ? navigator.clipboard : undefined;
+      if (clipboard !== undefined && clipboard !== null && typeof clipboard.writeText === 'function') {
+        try {
+          await clipboard.writeText(text);
+          return;
+        } catch {
+          /* fall through: execCommand is the only other way to reach the clipboard */
+        }
+      }
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      textarea.style.pointerEvents = 'none';
+      document.body.appendChild(textarea);
+      textarea.select();
+      const copied = typeof document.execCommand === 'function' && document.execCommand('copy');
+      textarea.remove();
+      if (!copied) throw new Error('当前页面不允许访问剪贴板');
+    }
+
     /* ------------------------------------------------------------------ *
      * Version / update reminder (matches docs/design/workbench.html)
      * ------------------------------------------------------------------ */
@@ -380,6 +457,11 @@ window.__ModuleLoader__.load({
       alert: (size = 15) => svg(h('circle', { cx: 10, cy: 10, r: 6.4 }), h('path', { d: 'M10 8.6v4.4M10 6v.1' }), size),
       stop: (size = 15) => svg(h('rect', { x: 6, y: 6, width: 8, height: 8, rx: 2, fill: 'currentColor', stroke: 'none' }), size),
       plus: (size = 15) => svg(h('path', { d: 'M10 4.5v11M4.5 10h11' }), size),
+      more: (size = 15) => svg(
+        h('circle', { cx: 5, cy: 10, r: 1.15, fill: 'currentColor', stroke: 'none' }),
+        h('circle', { cx: 10, cy: 10, r: 1.15, fill: 'currentColor', stroke: 'none' }),
+        h('circle', { cx: 15, cy: 10, r: 1.15, fill: 'currentColor', stroke: 'none' }),
+        size),
     };
 
     function renderFileCard(file, workspace, busy, activate) {
@@ -908,11 +990,95 @@ window.__ModuleLoader__.load({
      * Canvas right-sidebar tab
      * ------------------------------------------------------------------ */
 
+    /** Geometry used to keep the file menu inside the picker pane. */
+    const PICKER_MENU_WIDTH = 236;
+    const PICKER_MENU_HEIGHT = 144;
+
+    /**
+     * The action menu for one design file. It sits at the picker's root so the
+     * scrolling card list cannot clip it. The menu owns focus movement and
+     * keyboard navigation; the picker owns when it opens and how it is placed.
+     */
+    function FileMenu({ target, top, left, label, onClose, onCopy }) {
+      const menuRef = useRef(null);
+      const mention = fileMention(target.path);
+
+      useEffect(() => {
+        const menu = menuRef.current;
+        const first = menu === null ? null : menu.querySelector('[role="menuitem"]:not(:disabled)');
+        if (first !== null && typeof first.focus === 'function') first.focus();
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') return;
+          event.stopPropagation();
+          onClose(true);
+        };
+        document.addEventListener('keydown', onKeyDown, true);
+        return () => document.removeEventListener('keydown', onKeyDown, true);
+      }, [target.path, onClose]);
+
+      const onMenuKeyDown = (event) => {
+        if (event.key === 'Tab') {
+          onClose(true);
+          return;
+        }
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+        const menu = menuRef.current;
+        const items = menu === null ? [] : Array.from(menu.querySelectorAll('[role="menuitem"]:not(:disabled)'));
+        if (items.length === 0) return;
+        event.preventDefault();
+        const at = items.indexOf(document.activeElement);
+        const step = event.key === 'ArrowDown' ? 1 : -1;
+        const next = items[(at + step + items.length) % items.length];
+        if (next !== undefined) next.focus();
+      };
+
+      const pick = (mode) => (event) => {
+        event.stopPropagation();
+        onClose(true);
+        void onCopy(target, mode);
+      };
+
+      return h(React.Fragment, null,
+        h('div', { className: 'jsk-picker-menu-backdrop', onClick: () => onClose(false) }),
+        h('div', {
+          ref: menuRef,
+          className: 'jsk-picker-menu',
+          role: 'menu',
+          'aria-label': `${label} 的操作`,
+          style: { top: `${top}px`, left: `${left}px` },
+          onKeyDown: onMenuKeyDown,
+        },
+        h('div', { className: 'jsk-picker-menu-path', title: target.path }, target.path),
+        h('button', {
+          type: 'button',
+          role: 'menuitem',
+          className: 'jsk-picker-menu-item',
+          disabled: mention === null,
+          title: mention === null ? '路径里有引号，无法写成 @ 引用，请复制路径' : undefined,
+          onClick: pick('mention'),
+        },
+        h('span', { className: 'jsk-picker-menu-label' }, '复制引用'),
+        h('span', { className: 'jsk-picker-menu-hint' }, '粘贴到对话里，作为 @ 引用')),
+        h('button', {
+          type: 'button',
+          role: 'menuitem',
+          className: 'jsk-picker-menu-item',
+          onClick: pick('path'),
+        },
+        h('span', { className: 'jsk-picker-menu-label' }, '复制路径'),
+        h('span', { className: 'jsk-picker-menu-hint' }, '只复制绝对路径'))));
+    }
+
     function CanvasPicker({ sessionId, onPick }) {
       const [state, setState] = useState({ phase: 'scanning', files: [], incomplete: false, stopped: false });
       const [ticket, setTicket] = useState(0);
       const workspace = useMemo(() => readSessionWorkspace(sessionId), [sessionId]);
       const controller = useRef(null);
+      const pickerRef = useRef(null);
+      const [menu, setMenu] = useState(null);
+      const [toast, setToast] = useState(null);
+      const menuReturn = useRef(null);
+      const toastTimer = useRef(null);
 
       const retry = useCallback(() => {
         setTicket((value) => value + 1);
@@ -921,6 +1087,92 @@ window.__ModuleLoader__.load({
       const stop = useCallback(() => {
         const current = controller.current;
         if (current !== null) current.abort();
+      }, []);
+
+      const showToast = useCallback((message, kind = 'ok') => {
+        setToast({ message, kind });
+        clearTimeout(toastTimer.current);
+        toastTimer.current = setTimeout(() => setToast(null), 2600);
+      }, []);
+
+      const copyFile = useCallback(async (file, mode) => {
+        const text = mode === 'mention' ? fileMention(file.path) : file.path;
+        if (text === null) {
+          showToast('这个路径不能写成 @ 引用，请改用「复制路径」', 'error');
+          return;
+        }
+        try {
+          await writeClipboardText(text);
+          showToast(mode === 'mention' ? '已复制引用，粘贴到对话里即可' : '已复制路径', 'ok');
+        } catch (cause) {
+          showToast(`复制失败：${errorText(cause)}`, 'error');
+        }
+      }, [showToast]);
+
+      const closeMenu = useCallback((refocus) => {
+        setMenu(null);
+        const target = menuReturn.current;
+        menuReturn.current = null;
+        if (refocus === true && target !== null) {
+          try {
+            target.focus?.();
+          } catch {
+            /* restoring focus is a convenience */
+          }
+        }
+      }, []);
+
+      const openMenu = useCallback((file, anchor) => {
+        const picker = pickerRef.current;
+        if (picker === null) return;
+        const box = picker.getBoundingClientRect();
+        const width = picker.clientWidth || box.width;
+        const height = picker.clientHeight || box.height;
+        let left;
+        let top;
+        let trigger = null;
+        if (anchor && anchor.trigger) {
+          trigger = anchor.trigger;
+          const rect = trigger.getBoundingClientRect();
+          left = rect.right - box.left - PICKER_MENU_WIDTH;
+          top = rect.bottom - box.top + 6;
+          if (top + PICKER_MENU_HEIGHT + 8 > height) top = rect.top - box.top - PICKER_MENU_HEIGHT - 6;
+        } else {
+          const x = anchor && typeof anchor.x === 'number' ? anchor.x : box.left + 8;
+          const y = anchor && typeof anchor.y === 'number' ? anchor.y : box.top + 8;
+          left = x - box.left;
+          top = y - box.top;
+          if (width - left < PICKER_MENU_WIDTH + 8) left = x - box.left - PICKER_MENU_WIDTH;
+          if (height - top < PICKER_MENU_HEIGHT + 8) top = y - box.top - PICKER_MENU_HEIGHT;
+        }
+        left = Math.max(8, Math.min(left, Math.max(8, width - PICKER_MENU_WIDTH - 8)));
+        top = Math.max(8, Math.min(top, Math.max(8, height - PICKER_MENU_HEIGHT - 8)));
+        menuReturn.current = trigger;
+        setMenu({ file, left, top });
+      }, []);
+
+      useEffect(() => {
+        if (menu === null) return undefined;
+        // An absolutely positioned menu would drift from its card as the file
+        // list scrolls or the pane resizes, so either one closes it.
+        const onViewportChange = () => closeMenu(false);
+        const onPointerDown = (event) => {
+          const picker = pickerRef.current;
+          if (picker !== null && event.target instanceof Node && picker.contains(event.target)) return;
+          closeMenu(false);
+        };
+        window.addEventListener('resize', onViewportChange);
+        window.addEventListener('scroll', onViewportChange, true);
+        document.addEventListener('pointerdown', onPointerDown, true);
+        return () => {
+          window.removeEventListener('resize', onViewportChange);
+          window.removeEventListener('scroll', onViewportChange, true);
+          document.removeEventListener('pointerdown', onPointerDown, true);
+        };
+      }, [menu, closeMenu]);
+
+      useEffect(() => () => {
+        clearTimeout(toastTimer.current);
       }, []);
 
       useEffect(() => {
@@ -983,7 +1235,7 @@ window.__ModuleLoader__.load({
       const scanning = state.phase === 'scanning';
       const reachedCap = state.phase === 'ready' && state.incomplete === true && state.stopped !== true;
 
-      return h('div', { className: 'jsk-picker' },
+      return h('div', { className: 'jsk-picker', ref: pickerRef },
         h('div', { className: 'jsk-picker-head' },
           h('div', { className: 'jsk-picker-heading' },
             h('div', { className: 'jsk-picker-title' }, workspace === null ? '当前工作区' : workspace.title),
@@ -1019,24 +1271,64 @@ window.__ModuleLoader__.load({
           reachedCap ? h('div', { className: 'jsk-picker-note' },
             '扫描达到时间上限，列表可能不完整 ',
             h('button', { type: 'button', className: 'jsk-link', onClick: retry }, '重新扫描')) : null,
-          files.map((file) => h('button', {
-            type: 'button',
-            key: file.path,
-            className: 'jsk-pick-card',
-            title: file.path,
-            onClick: () => onPick(file.path),
-          },
-          h('span', { className: 'jsk-pick-thumb' },
-            h('span', { className: 'jsk-card-screens' },
-              h('span', { className: 'jsk-card-mini jsk-mini-a' }),
-              h('span', { className: 'jsk-card-mini' }),
-              h('span', { className: 'jsk-card-mini jsk-mini-warm' })),
-            h('span', { className: 'jsk-pick-arrow' }, icon.arrow(12))),
-          h('span', { className: 'jsk-pick-name' }, file.name),
-          h('span', { className: 'jsk-pick-meta' },
-            typeof file.pages === 'number' ? h('span', { className: 'jsk-pill' }, `${file.pages} 页`) : null,
-            h('span', null, formatSize(file.size))),
-          h('span', { className: 'jsk-pick-time' }, formatTime(file.mtime))))) : null);
+          files.map((file) => {
+            const display = fileDisplay(file, workspace);
+            const menuOpen = menu !== null && menu.file.path === file.path;
+            return h('div', {
+              key: file.path,
+              className: 'jsk-pick-card',
+              onContextMenu: (event) => {
+                event.preventDefault();
+                openMenu(file, { x: event.clientX, y: event.clientY });
+              },
+            },
+            h('button', {
+              type: 'button',
+              className: 'jsk-pick-hit',
+              title: file.path,
+              'aria-label': `打开 ${display.primary}`,
+              onClick: () => onPick(file.path),
+            }),
+            h('span', { className: 'jsk-pick-thumb' },
+              h('span', { className: 'jsk-card-screens' },
+                h('span', { className: 'jsk-card-mini jsk-mini-a' }),
+                h('span', { className: 'jsk-card-mini' }),
+                h('span', { className: 'jsk-card-mini jsk-mini-warm' })),
+              h('span', { className: 'jsk-pick-arrow' }, icon.arrow(12))),
+            h('span', { className: 'jsk-pick-name' }, display.primary),
+            h('span', { className: 'jsk-pick-meta' },
+              typeof file.pages === 'number' ? h('span', { className: 'jsk-pill' }, `${file.pages} 页`) : null,
+              h('span', null, formatSize(file.size))),
+            display.secondary !== ''
+              ? h('span', { className: 'jsk-pick-context' }, h('span', null, display.secondary))
+              : null,
+            h('span', { className: 'jsk-pick-time' }, formatTime(file.mtime)),
+            h('button', {
+              type: 'button',
+              className: 'jsk-pick-more',
+              'aria-label': `更多操作：${display.primary}`,
+              'aria-haspopup': 'menu',
+              'aria-expanded': menuOpen,
+              title: '更多操作',
+              onClick: (event) => {
+                event.stopPropagation();
+                openMenu(file, { trigger: event.currentTarget });
+              },
+            }, icon.more(14)));
+          })) : null,
+        toast === null ? null : h('div', {
+          className: `jsk-picker-toast${toast.kind === 'error' ? ' jsk-picker-toast-error' : ''}`,
+          role: 'status',
+          'aria-live': 'polite',
+        }, toast.message),
+        menu === null ? null : h(FileMenu, {
+          target: menu.file,
+          top: menu.top,
+          left: menu.left,
+          label: fileDisplay(menu.file, workspace).primary,
+          onClose: closeMenu,
+          onCopy: copyFile,
+        }));
     }
 
     function CanvasBody(props) {
@@ -2028,7 +2320,7 @@ window.__ModuleLoader__.load({
 .jsk-canvas-state{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;padding:24px;color:var(--dsw-alias-label-secondary,#68707d);font-size:12.5px;text-align:center;background:var(--dsw-alias-bg-layer-1,#fbfbfc)}
 .jsk-canvas-state strong{color:var(--dsw-alias-label-primary,#3c4452);font-size:13.5px;font-weight:600}
 .jsk-canvas-state strong{color:var(--dsw-alias-label-primary,#3c4452);font-size:13.5px;font-weight:600}
-.jsk-picker{height:100%;display:flex;flex-direction:column;min-height:0;background:var(--dsw-alias-bg-layer-1,#fbfbfc);color:var(--dsw-alias-label-primary,#1b1f26);font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Segoe UI",sans-serif}
+.jsk-picker{position:relative;height:100%;display:flex;flex-direction:column;min-height:0;background:var(--dsw-alias-bg-layer-1,#fbfbfc);color:var(--dsw-alias-label-primary,#1b1f26);font:13px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Segoe UI",sans-serif}
 .jsk-picker *{box-sizing:border-box}
 .jsk-picker-head{flex:none;display:flex;align-items:center;gap:8px;padding:12px 12px 10px;border-bottom:1px solid var(--dsw-alias-border-l2,#eceef2)}
 .jsk-picker-heading{min-width:0;flex:1}
@@ -2043,7 +2335,7 @@ window.__ModuleLoader__.load({
 .jsk-badge-live{color:var(--dsw-alias-label-secondary,#5f6673);background:var(--dsw-alias-bg-layer-2,#f1f3f5);border-radius:5px;padding:1px 6px;font-size:11px}
 .jsk-picker-state{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:24px;text-align:center;color:var(--dsw-alias-label-secondary,#68707d);font-size:12px}
 .jsk-picker-state strong{color:var(--dsw-alias-label-primary,#3c4452);font-size:13px;font-weight:600}
-.jsk-pick-card{display:flex;flex-direction:column;gap:5px;min-width:0;padding:8px;border:1px solid var(--dsw-alias-border-l2,#eaecf1);border-radius:9px;background:var(--dsw-alias-bg-layer-1,#fff);color:inherit;font:inherit;text-align:left;cursor:pointer;transition:border-color .15s ease, box-shadow .15s ease, transform .15s ease}
+.jsk-pick-card{position:relative;display:flex;flex-direction:column;gap:5px;min-width:0;padding:8px;border:1px solid var(--dsw-alias-border-l2,#eaecf1);border-radius:9px;background:var(--dsw-alias-bg-layer-1,#fff);color:inherit;font:inherit;text-align:left;cursor:pointer;transition:border-color .15s ease, box-shadow .15s ease, transform .15s ease}
 .jsk-pick-card:hover{border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4f6bfe) 45%,var(--dsw-alias-border-l2,#eaecf1));box-shadow:0 6px 18px -12px rgba(16,24,40,.26);transform:translateY(-1px)}
 .jsk-pick-thumb{position:relative;display:flex;align-items:center;justify-content:center;height:84px;border-radius:7px;border:1px solid var(--dsw-alias-border-l2,#eef0f4);background:radial-gradient(circle at 1px 1px,#e2e6ee 1px,transparent 0) 0 0/12px 12px,linear-gradient(135deg,#f7f8fb,#f1f3f8);overflow:hidden}
 .jsk-pick-thumb .jsk-card-screens{gap:4px;transform:translateY(1px)}
@@ -2053,7 +2345,26 @@ window.__ModuleLoader__.load({
 .jsk-pick-card:hover .jsk-pick-arrow{background:var(--dsw-alias-brand-primary,#4f6bfe);border-color:var(--dsw-alias-brand-primary,#4f6bfe);color:#fff}
 .jsk-pick-name{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .jsk-pick-meta{display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--dsw-alias-label-secondary,#68707d);white-space:nowrap;overflow:hidden}
+.jsk-pick-context{direction:rtl;text-align:left;font-size:10.5px;color:var(--dsw-alias-label-tertiary,#9aa2af);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.jsk-pick-context>span{direction:ltr;unicode-bidi:embed}
 .jsk-pick-time{font-size:10.5px;color:var(--dsw-alias-label-tertiary,#9aa2af);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.jsk-pick-hit{position:absolute;inset:0;z-index:1;width:100%;height:100%;padding:0;border:0;border-radius:inherit;background:transparent;cursor:pointer}
+.jsk-pick-hit:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4f6bfe);outline-offset:2px}
+.jsk-pick-more{position:absolute;z-index:2;top:8px;right:8px;width:24px;height:24px;display:grid;place-items:center;padding:0;border:1px solid var(--dsw-alias-border-l2,#e7e9ee);border-radius:6px;background:color-mix(in srgb,var(--dsw-alias-bg-layer-1,#fff) 90%,transparent);color:var(--dsw-alias-label-secondary,#68707d);cursor:pointer;opacity:0;pointer-events:none;backdrop-filter:blur(4px);transition:opacity .12s ease,background .12s ease,color .12s ease}
+.jsk-pick-card:hover .jsk-pick-more,.jsk-pick-card:focus-within .jsk-pick-more,.jsk-pick-more[aria-expanded="true"]{opacity:1;pointer-events:auto}
+.jsk-pick-more:hover{background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1b1f26)}
+.jsk-pick-more:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4f6bfe);outline-offset:1px}
+.jsk-picker-menu-backdrop{position:absolute;inset:0;z-index:40;background:transparent}
+.jsk-picker-menu{position:absolute;z-index:41;width:236px;max-width:calc(100% - 16px);max-height:calc(100% - 16px);overflow:auto;box-sizing:border-box;padding:6px;border:1px solid var(--dsw-alias-border-l2,#e7e9ee);border-radius:12px;background:var(--dsw-alias-bg-layer-1,#fff);box-shadow:0 18px 48px -18px rgba(16,24,40,.35),0 2px 6px rgba(16,24,40,.06);color:var(--dsw-alias-label-primary,#1b1f26);font-size:12px}
+.jsk-picker-menu-path{margin:0 0 4px;padding:5px 8px 7px;border-bottom:1px solid var(--dsw-alias-border-l2,#eef0f4);color:var(--dsw-alias-label-tertiary,#9aa2af);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.jsk-picker-menu-item{display:flex;flex-direction:column;align-items:flex-start;gap:1px;width:100%;padding:7px 8px;border:0;border-radius:8px;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.jsk-picker-menu-item:hover{background:var(--dsw-alias-interactive-bg-hover,#f3f4f7)}
+.jsk-picker-menu-item:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#4f6bfe);outline-offset:-2px;background:var(--dsw-alias-interactive-bg-hover,#f3f4f7)}
+.jsk-picker-menu-item:disabled{opacity:.45;cursor:default}
+.jsk-picker-menu-label{font-size:12px;font-weight:600;line-height:1.45}
+.jsk-picker-menu-hint{font-size:10.5px;line-height:1.35;color:var(--dsw-alias-label-tertiary,#9aa2af)}
+.jsk-picker-toast{position:absolute;left:50%;bottom:16px;z-index:30;max-width:calc(100% - 24px);transform:translateX(-50%);padding:8px 12px;border-radius:9px;background:var(--dsw-alias-label-primary,#1f2430);color:var(--dsw-alias-bg-layer-1,#fff);box-shadow:0 12px 30px -12px rgba(16,24,40,.45);font-size:12px;line-height:1.4;text-align:center;pointer-events:none}
+.jsk-picker-toast-error{background:var(--dsw-alias-state-error-primary,#c0392b);color:#fff}
 .jsk-switch{position:absolute;right:10px;bottom:10px;z-index:3;display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 9px;border:1px solid var(--dsw-alias-border-l2,#e7e9ee);border-radius:8px;background:color-mix(in srgb,var(--dsw-alias-bg-layer-1,#fff) 88%,transparent);color:var(--dsw-alias-label-secondary,#4d5563);font:inherit;font-size:11px;cursor:pointer;backdrop-filter:blur(6px);box-shadow:0 2px 8px rgba(0,0,0,.08)}
 .jsk-switch:hover{background:var(--dsw-alias-bg-layer-1,#fff)}
 .jsk-refchip{display:inline-flex;align-items:baseline;gap:3px;max-width:240px;padding:0 4px;border-radius:var(--dsw-radius-sm,5px);color:var(--dsw-alias-state-business-primary,#4f6bfe);background:transparent;vertical-align:baseline;box-decoration-break:clone;-webkit-box-decoration-break:clone}
@@ -2125,6 +2436,8 @@ window.__ModuleLoader__.load({
 .jsk-card:hover{border-color:var(--dsw-alias-border-l2,#eaecf1);box-shadow:none;transform:none}
 .jsk-card:hover .jsk-card-open{background:color-mix(in srgb,var(--dsw-alias-bg-layer-1,#fff) 88%,transparent);border-color:var(--dsw-alias-border-l2,#e7e9ee);color:var(--dsw-alias-label-secondary,#68707d)}
 .jsk-pick-card:hover{border-color:var(--dsw-alias-border-l2,#eaecf1);box-shadow:none;transform:none}
+.jsk-pick-more{opacity:1;pointer-events:auto;width:32px;height:32px}
+.jsk-pick-more:hover{background:color-mix(in srgb,var(--dsw-alias-bg-layer-1,#fff) 90%,transparent);color:var(--dsw-alias-label-secondary,#68707d)}
 .jsk-switch{height:40px;padding:0 12px;font-size:12px}
 .jsk-picker-workbench{height:40px;padding:0 12px}
 }

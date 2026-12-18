@@ -288,6 +288,11 @@ test("the client bundle loads through the ModuleLoader factory and registers bot
   assert.match(client, /canvas request watcher/);
   assert.match(client, /pending\/clear/);
   assert.match(client, /function CanvasPicker/);
+  assert.match(client, /function fileDisplay/);
+  assert.match(client, /jsk-pick-more/);
+  assert.match(client, /jsk-picker-menu/);
+  assert.match(client, /复制引用/);
+  assert.match(client, /复制路径/);
   assert.match(client, /jsk-picker/);
   assert.match(client, /function renderFileCard/);
   assert.match(client, /jsk-grid/);
