@@ -1,6 +1,6 @@
 {
   "name": "justskill-design",
-  "version": "3.6.0",
+  "version": "3.6.1",
   "private": false,
   "type": "module",
   "description": "Design web pages as a validated HTML file with inline CSS. Agent edits by CLI, human edits on a local canvas, both write the same file. Also ships a DeepSeek Harness plugin.",
@@ -52,7 +52,7 @@
   ],
   "engines": {
     "node": ">=18",
-    "dsh": ">=0.2.1-rc.3 <0.4.0-0"
+    "dsh": ">=0.2.1-rc.3 <0.5.0-0"
   },
   "scripts": {
     "test": "node --test",
